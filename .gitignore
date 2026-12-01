@@ -1,0 +1,12 @@
+node_modules/
+frontend/node_modules/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.Python
+*.swp
+*.swo
+.DS_Store
+.env

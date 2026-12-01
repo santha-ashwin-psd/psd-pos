@@ -1,0 +1,218 @@
+{
+  "index.html": {
+    "file": "assets/index.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "css": [
+      "assets/index.css"
+    ],
+    "assets": [
+      "assets/tabler-icons.core.woff2",
+      "assets/tabler-icons.numbers.woff2",
+      "assets/tabler-icons.games.woff2",
+      "assets/tabler-icons.buildings.woff2",
+      "assets/tabler-icons.arrows-1.woff2",
+      "assets/tabler-icons.arrows-2.woff2",
+      "assets/tabler-icons.math.woff2",
+      "assets/tabler-icons.vehicles.woff2",
+      "assets/tabler-icons.e-commerce.woff2",
+      "assets/tabler-icons.document.woff2",
+      "assets/tabler-icons.brand-1.woff2",
+      "assets/tabler-icons.brand-2.woff2",
+      "assets/tabler-icons.food.woff2",
+      "assets/tabler-icons.system-1.woff2",
+      "assets/tabler-icons.system-2.woff2",
+      "assets/tabler-icons.system-3.woff2",
+      "assets/tabler-icons.devices-1.woff2",
+      "assets/tabler-icons.devices-2.woff2",
+      "assets/tabler-icons.sport.woff2",
+      "assets/tabler-icons.shapes.woff2",
+      "assets/tabler-icons.computers.woff2",
+      "assets/tabler-icons.media.woff2",
+      "assets/tabler-icons.symbols.woff2",
+      "assets/tabler-icons.health.woff2",
+      "assets/tabler-icons.text.woff2",
+      "assets/tabler-icons.development.woff2",
+      "assets/tabler-icons.map-1.woff2",
+      "assets/tabler-icons.map-2.woff2",
+      "assets/tabler-icons.charts.woff2",
+      "assets/tabler-icons.design-1.woff2",
+      "assets/tabler-icons.design-2.woff2",
+      "assets/tabler-icons.letters.woff2",
+      "assets/tabler-icons.nature.woff2",
+      "assets/tabler-icons.currencies.woff2",
+      "assets/tabler-icons.weather.woff2",
+      "assets/tabler-icons.communication.woff2",
+      "assets/tabler-icons.animals.woff2",
+      "assets/tabler-icons.photography.woff2",
+      "assets/tabler-icons.database.woff2",
+      "assets/tabler-icons.mood.woff2",
+      "assets/tabler-icons.laundry.woff2"
+    ]
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.animals.woff2": {
+    "file": "assets/tabler-icons.animals.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.animals.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.arrows-1.woff2": {
+    "file": "assets/tabler-icons.arrows-1.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.arrows-1.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.arrows-2.woff2": {
+    "file": "assets/tabler-icons.arrows-2.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.arrows-2.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.brand-1.woff2": {
+    "file": "assets/tabler-icons.brand-1.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.brand-1.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.brand-2.woff2": {
+    "file": "assets/tabler-icons.brand-2.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.brand-2.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.buildings.woff2": {
+    "file": "assets/tabler-icons.buildings.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.buildings.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.charts.woff2": {
+    "file": "assets/tabler-icons.charts.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.charts.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.communication.woff2": {
+    "file": "assets/tabler-icons.communication.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.communication.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.computers.woff2": {
+    "file": "assets/tabler-icons.computers.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.computers.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.core.woff2": {
+    "file": "assets/tabler-icons.core.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.core.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.currencies.woff2": {
+    "file": "assets/tabler-icons.currencies.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.currencies.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.database.woff2": {
+    "file": "assets/tabler-icons.database.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.database.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.design-1.woff2": {
+    "file": "assets/tabler-icons.design-1.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.design-1.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.design-2.woff2": {
+    "file": "assets/tabler-icons.design-2.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.design-2.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.development.woff2": {
+    "file": "assets/tabler-icons.development.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.development.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.devices-1.woff2": {
+    "file": "assets/tabler-icons.devices-1.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.devices-1.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.devices-2.woff2": {
+    "file": "assets/tabler-icons.devices-2.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.devices-2.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.document.woff2": {
+    "file": "assets/tabler-icons.document.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.document.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.e-commerce.woff2": {
+    "file": "assets/tabler-icons.e-commerce.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.e-commerce.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.food.woff2": {
+    "file": "assets/tabler-icons.food.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.food.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.games.woff2": {
+    "file": "assets/tabler-icons.games.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.games.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.health.woff2": {
+    "file": "assets/tabler-icons.health.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.health.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.laundry.woff2": {
+    "file": "assets/tabler-icons.laundry.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.laundry.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.letters.woff2": {
+    "file": "assets/tabler-icons.letters.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.letters.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.map-1.woff2": {
+    "file": "assets/tabler-icons.map-1.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.map-1.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.map-2.woff2": {
+    "file": "assets/tabler-icons.map-2.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.map-2.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.math.woff2": {
+    "file": "assets/tabler-icons.math.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.math.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.media.woff2": {
+    "file": "assets/tabler-icons.media.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.media.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.mood.woff2": {
+    "file": "assets/tabler-icons.mood.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.mood.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.nature.woff2": {
+    "file": "assets/tabler-icons.nature.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.nature.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.numbers.woff2": {
+    "file": "assets/tabler-icons.numbers.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.numbers.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.photography.woff2": {
+    "file": "assets/tabler-icons.photography.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.photography.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.shapes.woff2": {
+    "file": "assets/tabler-icons.shapes.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.shapes.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.sport.woff2": {
+    "file": "assets/tabler-icons.sport.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.sport.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.symbols.woff2": {
+    "file": "assets/tabler-icons.symbols.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.symbols.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.system-1.woff2": {
+    "file": "assets/tabler-icons.system-1.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.system-1.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.system-2.woff2": {
+    "file": "assets/tabler-icons.system-2.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.system-2.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.system-3.woff2": {
+    "file": "assets/tabler-icons.system-3.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.system-3.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.text.woff2": {
+    "file": "assets/tabler-icons.text.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.text.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.vehicles.woff2": {
+    "file": "assets/tabler-icons.vehicles.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.vehicles.woff2"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.weather.woff2": {
+    "file": "assets/tabler-icons.weather.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.weather.woff2"
+  }
+}
