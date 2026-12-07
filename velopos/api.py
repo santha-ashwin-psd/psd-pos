@@ -3,6 +3,106 @@ import json
 import frappe
 from frappe.utils import nowtime, today
 
+ROLE_HIERARCHY = ("CEO", "Administrator", "Store Manager", "Cashier")
+
+ROLE_PERMISSIONS = {
+    "CEO": {
+        "can_settings": True,
+        "can_profiles": True,
+        "can_reports": True,
+        "can_inventory": True,
+        "can_returns": True,
+        "can_cancel": True,
+        "can_discount": True,
+        "can_edit_rate": True,
+    },
+    "Administrator": {
+        "can_settings": True,
+        "can_profiles": True,
+        "can_reports": True,
+        "can_inventory": True,
+        "can_returns": True,
+        "can_cancel": True,
+        "can_discount": True,
+        "can_edit_rate": True,
+    },
+    "Store Manager": {
+        "can_settings": False,
+        "can_profiles": True,
+        "can_reports": True,
+        "can_inventory": True,
+        "can_returns": True,
+        "can_cancel": True,
+        "can_discount": True,
+        "can_edit_rate": True,
+    },
+    "Cashier": {
+        "can_settings": False,
+        "can_profiles": False,
+        "can_reports": False,
+        "can_inventory": False,
+        "can_returns": False,
+        "can_cancel": False,
+        "can_discount": False,
+        "can_edit_rate": False,
+    },
+}
+
+
+def _ensure_pos_roles():
+    """Ensure CEO, Store Manager, and Cashier Role records exist in Frappe."""
+    if frappe.session.user != "Administrator" and "System Manager" not in frappe.get_roles():
+        return
+    for role_name in ("CEO", "Store Manager", "Cashier"):
+        if not frappe.db.exists("Role", role_name):
+            try:
+                frappe.get_doc({"doctype": "Role", "role_name": role_name, "desk_access": 1}).insert(
+                    ignore_permissions=True
+                )
+            except Exception:
+                pass
+
+
+def _get_role_permissions_matrix():
+    matrix = {r: dict(p) for r, p in ROLE_PERMISSIONS.items()}
+    raw = frappe.db.get_default("velopos_role_permissions")
+    if raw:
+        try:
+            saved = json.loads(raw)
+            for role, perms in saved.items():
+                if role in matrix and isinstance(perms, dict):
+                    matrix[role].update({k: bool(v) for k, v in perms.items() if k in matrix[role]})
+        except Exception:
+            pass
+    return matrix
+
+
+def _get_user_pos_role_and_perms(user_id=None):
+    """Resolve highest-privilege POS role (CEO > Administrator > Store Manager > Cashier)."""
+    uid = user_id or frappe.session.user
+    roles = set(frappe.get_roles(uid))
+    if uid == "Administrator":
+        pos_role = "Administrator"
+    elif "CEO" in roles:
+        pos_role = "CEO"
+    elif "Administrator" in roles or "System Manager" in roles:
+        pos_role = "Administrator"
+    elif "Store Manager" in roles or "Sales Manager" in roles:
+        pos_role = "Store Manager"
+    else:
+        pos_role = "Cashier"
+    matrix = _get_role_permissions_matrix()
+    return pos_role, dict(matrix[pos_role])
+
+
+def _require_perm(perm_key):
+    pos_role, perms = _get_user_pos_role_and_perms()
+    if not perms.get(perm_key):
+        frappe.throw(
+            f"Access denied for role {pos_role}: missing permission '{perm_key}'",
+            frappe.PermissionError,
+        )
+
 
 def _get_default_company():
     return (
@@ -13,224 +113,6 @@ def _get_default_company():
     )
 
 
-def _ensure_demo_data(company):
-    """If ERPNext has no sales items, customers, or POS profiles, seed real ERPNext records."""
-    if not company:
-        return
-
-    if frappe.db.exists("DocType", "Item") and frappe.db.count("Item", {"disabled": 0, "is_sales_item": 1}) == 0:
-        demo_groups = ["Beverages", "Snacks", "Electronics", "Dairy", "Bakery"]
-        for grp in demo_groups:
-            if not frappe.db.exists("Item Group", grp):
-                try:
-                    frappe.get_doc({"doctype": "Item Group", "item_group_name": grp, "is_group": 0}).insert(ignore_permissions=True)
-                except Exception:
-                    pass
-
-        uom = frappe.db.get_value("UOM", {"name": "Nos"}, "name") or frappe.db.get_value("UOM", {}, "name") or "Nos"
-        demo_items = [
-            ("BEV-001", "Mineral Water", "Beverages", 20),
-            ("BEV-002", "Cold Coffee", "Beverages", 80),
-            ("BEV-003", "Orange Juice", "Beverages", 60),
-            ("SNK-001", "Classic Chips", "Snacks", 40),
-            ("SNK-002", "Butter Biscuits", "Snacks", 25),
-            ("ELC-001", "USB-C Cable", "Electronics", 299),
-            ("ELC-002", "Wired Earphones", "Electronics", 499),
-            ("DRY-001", "Fresh Milk 500ml", "Dairy", 35),
-            ("DRY-002", "Salted Butter", "Dairy", 55),
-            ("BAK-001", "Sourdough Loaf", "Bakery", 110),
-        ]
-        for code, name, grp, rate in demo_items:
-            if not frappe.db.exists("Item", code):
-                try:
-                    frappe.get_doc(
-                        {
-                            "doctype": "Item",
-                            "item_code": code,
-                            "item_name": name,
-                            "item_group": grp if frappe.db.exists("Item Group", grp) else "All Item Groups",
-                            "stock_uom": uom,
-                            "is_stock_item": 1,
-                            "is_sales_item": 1,
-                            "standard_rate": rate,
-                        }
-                    ).insert(ignore_permissions=True)
-                except Exception:
-                    pass
-
-    if frappe.db.exists("DocType", "Customer") and frappe.db.count("Customer", {"disabled": 0}) == 0:
-        cust_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
-        territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
-        demo_customers = [
-            ("Walk-in Customer", ""),
-            ("Priya Sharma", "98400 11234"),
-            ("Ravi Kumar", "90000 55678"),
-            ("Meena Pillai", "91234 00987"),
-            ("Anjali Nair", "99887 76655"),
-        ]
-        for cname, phone in demo_customers:
-            if not frappe.db.exists("Customer", {"customer_name": cname}):
-                try:
-                    frappe.get_doc(
-                        {
-                            "doctype": "Customer",
-                            "customer_name": cname,
-                            "customer_type": "Individual",
-                            "customer_group": cust_group,
-                            "territory": territory,
-                            "mobile_no": phone,
-                        }
-                    ).insert(ignore_permissions=True)
-                except Exception:
-                    pass
-
-    if frappe.db.exists("DocType", "POS Profile") and frappe.db.count("POS Profile") == 0:
-        warehouse = frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name")
-        price_list = frappe.db.get_value("Price List", {"selling": 1, "enabled": 1}, "name") or "Standard Selling"
-        write_off_acct = frappe.db.get_value("Company", company, "write_off_account") or frappe.db.get_value(
-            "Account", {"company": company, "is_group": 0, "root_type": "Expense"}, "name"
-        )
-        cost_center = frappe.db.get_value("Company", company, "cost_center") or frappe.db.get_value(
-            "Cost Center", {"company": company, "is_group": 0}, "name"
-        )
-        mode_of_payment = frappe.db.get_value("Mode of Payment", {"name": "Cash"}, "name") or frappe.db.get_value("Mode of Payment", {"enabled": 1}, "name") or "Cash"
-        currency = frappe.db.get_value("Company", company, "default_currency") or "INR"
-        if warehouse and write_off_acct and cost_center:
-            try:
-                frappe.get_doc(
-                    {
-                        "doctype": "POS Profile",
-                        "__newname": f"{company} - Main POS",
-                        "company": company,
-                        "warehouse": warehouse,
-                        "selling_price_list": price_list,
-                        "currency": currency,
-                        "write_off_account": write_off_acct,
-                        "write_off_cost_center": cost_center,
-                        "payments": [{"mode_of_payment": mode_of_payment, "default": 1}],
-                    }
-                ).insert(ignore_permissions=True)
-            except Exception as e:
-                frappe.log_error(str(e), "VeloPOS Seed POS Profile")
-
-    frappe.db.commit()
-
-
-@frappe.whitelist()
-def seed_demo_data():
-    """Seed sample Items, Customers, POS Profile, opening stock, and sample POS Invoices into ERPNext."""
-    company = _get_default_company()
-    if not company:
-        return {"status": "error", "message": "No Company found in ERPNext"}
-
-    _ensure_demo_data(company)
-
-    # Add opening stock if Bin is empty
-    warehouse = frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name")
-    if warehouse and frappe.db.count("Bin", {"actual_qty": [">", 0]}) == 0:
-        stock_items = [
-            ("BEV-001", 120, 20),
-            ("BEV-002", 45, 80),
-            ("BEV-003", 30, 60),
-            ("SNK-001", 85, 40),
-            ("SNK-002", 200, 25),
-            ("ELC-001", 5, 299),
-            ("ELC-002", 3, 499),
-            ("DRY-001", 60, 35),
-            ("DRY-002", 12, 55),
-            ("BAK-001", 18, 110),
-        ]
-        entries = []
-        for code, qty, rate in stock_items:
-            if frappe.db.exists("Item", code):
-                entries.append({"item_code": code, "t_warehouse": warehouse, "qty": qty, "basic_rate": rate})
-        if entries:
-            try:
-                se = frappe.get_doc(
-                    {
-                        "doctype": "Stock Entry",
-                        "stock_entry_type": "Material Receipt",
-                        "company": company,
-                        "posting_date": today(),
-                        "items": entries,
-                    }
-                )
-                se.insert(ignore_permissions=True)
-                se.submit()
-            except Exception:
-                pass
-
-    # Create an open POS Opening Entry if none is open
-    errors = []
-    pos_profile = frappe.db.get_value("POS Profile", {"company": company, "disabled": 0}, "name")
-    if pos_profile and frappe.db.count("POS Opening Entry", {"pos_profile": pos_profile, "status": "Open", "docstatus": 1}) == 0:
-        try:
-            op = frappe.get_doc(
-                {
-                    "doctype": "POS Opening Entry",
-                    "period_start_date": frappe.utils.now_datetime(),
-                    "company": company,
-                    "pos_profile": pos_profile,
-                    "user": frappe.session.user,
-                    "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 2500}],
-                }
-            )
-            op.insert(ignore_permissions=True)
-            op.submit()
-        except Exception as e:
-            errors.append(f"Opening Entry: {e}")
-
-    # Ensure POS Settings uses POS Invoice
-    if frappe.db.exists("DocType", "POS Settings"):
-        if frappe.db.get_single_value("POS Settings", "invoice_type") != "POS Invoice":
-            frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
-
-    # Create a couple of sample POS Invoices if none exist
-    if pos_profile and frappe.db.count("POS Invoice") == 0:
-        sample_invs = [
-            ("Walk-in Customer", "Cash", [("BEV-002", 2, 80), ("SNK-001", 1, 40)]),
-            ("Priya Sharma", "Cash", [("ELC-002", 1, 499), ("ELC-001", 1, 299)]),
-            ("Ravi Kumar", "Cash", [("BEV-001", 5, 20), ("SNK-002", 3, 25)]),
-        ]
-        for cust_name, pay_mode, lines in sample_invs:
-            cust_id = frappe.db.get_value("Customer", {"customer_name": cust_name}, "name") or frappe.db.get_value("Customer", {}, "name")
-            if not cust_id:
-                continue
-            total = sum(q * r for _, q, r in lines)
-            try:
-                inv = frappe.get_doc(
-                    {
-                        "doctype": "POS Invoice",
-                        "customer": cust_id,
-                        "company": company,
-                        "pos_profile": pos_profile,
-                        "posting_date": today(),
-                        "posting_time": nowtime(),
-                        "is_pos": 1,
-                        "items": [{"item_code": c, "qty": q, "rate": r} for c, q, r in lines],
-                        "payments": [{"mode_of_payment": pay_mode, "amount": total}],
-                    }
-                )
-                inv.set_missing_values()
-                inv.insert(ignore_permissions=True)
-                inv.submit()
-            except Exception as e:
-                errors.append(str(e))
-
-    frappe.db.commit()
-    return {
-        "status": "ok",
-        "company": company,
-        "invoice_doctype": "POS Invoice",
-        "items": frappe.db.count("Item", {"disabled": 0, "is_sales_item": 1}),
-        "customers": frappe.db.count("Customer", {"disabled": 0}),
-        "profiles": frappe.db.count("POS Profile"),
-        "invoices": frappe.db.count("POS Invoice"),
-        "stock_bins": frappe.db.count("Bin", {"actual_qty": [">", 0]}),
-        "errors": errors,
-    }
-
-
 @frappe.whitelist()
 def get_pos_bootstrap():
     """Return live ERPNext items, customers, POS invoices, POS profiles, settings, and users."""
@@ -239,7 +121,8 @@ def get_pos_bootstrap():
     initials = "".join([w[0] for w in full_name.split()[:2]]).upper() or "U"
 
     company = _get_default_company()
-    _ensure_demo_data(company)
+    _ensure_pos_roles()
+    pos_role, permissions = _get_user_pos_role_and_perms(user_id)
 
     currency = frappe.db.get_value("Company", company, "default_currency") if company else "INR"
     currency_symbol = frappe.db.get_value("Currency", currency, "symbol") or currency or "₹"
@@ -254,15 +137,28 @@ def get_pos_bootstrap():
         if frappe.db.exists("DocType", "Item Group")
         else []
     )
+    tax_template_filters = {"disabled": 0}
+    if company:
+        tax_template_filters["company"] = company
     tax_templates = (
-        frappe.get_all("Sales Taxes and Charges Template", filters={"disabled": 0}, pluck="name", order_by="name asc")
+        frappe.get_all("Sales Taxes and Charges Template", filters=tax_template_filters, pluck="name", order_by="name asc")
         if frappe.db.exists("DocType", "Sales Taxes and Charges Template")
         else []
     )
+    tax_template_rates = {}
+    if tax_templates and frappe.db.exists("DocType", "Sales Taxes and Charges"):
+        for tname in tax_templates:
+            rates = frappe.get_all("Sales Taxes and Charges", filters={"parent": tname}, pluck="rate")
+            tax_template_rates[tname] = sum(float(r or 0) for r in rates)
     currencies = (
-        frappe.get_all("Currency", filters={"enabled": 1}, fields=["name", "symbol", "currency_name"], order_by="name asc", limit_page_length=30)
+        frappe.get_all("Currency", filters={"enabled": 1}, fields=["name", "symbol", "currency_name"], order_by="name asc", limit_page_length=500)
         if frappe.db.exists("DocType", "Currency")
         else []
+    )
+    uoms = (
+        frappe.get_all("UOM", filters={"enabled": 1}, pluck="name", order_by="name asc", limit_page_length=200)
+        if frappe.db.exists("DocType", "UOM")
+        else ["Nos"]
     )
 
     raw_users = frappe.get_all(
@@ -287,13 +183,32 @@ def get_pos_bootstrap():
             saved_settings = json.loads(raw_cfg)
         except Exception:
             saved_settings = {}
+    erp_default_tax = (
+        frappe.db.get_value(
+            "Sales Taxes and Charges Template",
+            {"company": company, "is_default": 1, "disabled": 0},
+            "name",
+        )
+        if company and frappe.db.exists("DocType", "Sales Taxes and Charges Template")
+        else None
+    )
+    if not saved_settings.get("company") and company:
+        saved_settings["company"] = company
+    if not saved_settings.get("currency") and currency_symbol:
+        saved_settings["currency"] = currency_symbol
+    if not saved_settings.get("taxTemplate") or saved_settings.get("taxTemplate") not in tax_templates:
+        if erp_default_tax:
+            saved_settings["taxTemplate"] = erp_default_tax
+            saved_settings["taxRate"] = tax_template_rates.get(erp_default_tax, 0)
+    elif saved_settings.get("taxTemplate") in tax_template_rates:
+        saved_settings["taxRate"] = tax_template_rates[saved_settings["taxTemplate"]]
 
     items = []
     if frappe.db.exists("DocType", "Item"):
         raw_items = frappe.get_all(
             "Item",
             filters={"disabled": 0, "is_sales_item": 1},
-            fields=["name", "item_code", "item_name", "item_group", "standard_rate", "image"],
+            fields=["name", "item_code", "item_name", "item_group", "standard_rate", "stock_uom", "has_batch_no", "has_serial_no", "image"],
             order_by="item_name asc",
             limit_page_length=200,
         )
@@ -301,6 +216,19 @@ def get_pos_bootstrap():
         stock_map = {}
         for b in bin_rows:
             stock_map[b.item_code] = stock_map.get(b.item_code, 0) + float(b.actual_qty or 0)
+
+        barcode_map = {}
+        if frappe.db.exists("DocType", "Item Barcode"):
+            for bc in frappe.get_all("Item Barcode", fields=["parent", "barcode"], limit_page_length=1000):
+                barcode_map.setdefault(bc.parent, []).append(bc.barcode)
+
+        raw_item_disc = frappe.db.get_default("velopos_item_discounts")
+        item_disc_map = {}
+        if raw_item_disc:
+            try:
+                item_disc_map = json.loads(raw_item_disc)
+            except Exception:
+                item_disc_map = {}
 
         for idx, it in enumerate(raw_items, start=1):
             stock_qty = stock_map.get(it.item_code, 0)
@@ -311,6 +239,11 @@ def get_pos_bootstrap():
                     "name": it.item_name or it.name,
                     "cat": it.item_group or "General",
                     "price": float(it.standard_rate or 0),
+                    "discountPct": float(item_disc_map.get(it.item_code, 0)),
+                    "uom": it.stock_uom or "Nos",
+                    "has_batch_no": int(it.has_batch_no or 0),
+                    "has_serial_no": int(it.has_serial_no or 0),
+                    "barcodes": barcode_map.get(it.name, []),
                     "stock": float(stock_qty),
                     "reorder": 10,
                     "image": it.image or "",
@@ -319,10 +252,18 @@ def get_pos_bootstrap():
 
     customers = []
     if frappe.db.exists("DocType", "Customer"):
+        raw_redeemed = frappe.db.get_default("velopos_loyalty_redeemed")
+        redeemed_map = {}
+        if raw_redeemed:
+            try:
+                redeemed_map = json.loads(raw_redeemed)
+            except Exception:
+                redeemed_map = {}
+
         raw_custs = frappe.get_all(
             "Customer",
             filters={"disabled": 0},
-            fields=["name", "customer_name", "customer_group", "mobile_no"],
+            fields=["name", "customer_name", "customer_group", "mobile_no", "loyalty_program"],
             order_by="customer_name asc",
             limit_page_length=100,
         )
@@ -336,6 +277,16 @@ def get_pos_bootstrap():
                 as_dict=True,
             )
             stat = inv_stats[0] if inv_stats else {}
+            if cu.loyalty_program and frappe.db.exists("DocType", "Loyalty Point Entry"):
+                lp_sum = frappe.db.sql(
+                    "SELECT COALESCE(SUM(loyalty_points), 0) FROM `tabLoyalty Point Entry` WHERE customer = %s",
+                    (cu.name,),
+                )[0][0]
+                loyalty_pts = max(0, int(lp_sum or 0))
+            else:
+                earned = int(float(stat.get("spent") or 0) // 10)
+                loyalty_pts = max(0, earned - int(redeemed_map.get(cu.name, 0)))
+
             customers.append(
                 {
                     "name": cname,
@@ -344,17 +295,44 @@ def get_pos_bootstrap():
                     "group": cu.customer_group or "Retail",
                     "spent": float(stat.get("spent") or 0),
                     "orders": int(stat.get("cnt") or 0),
-                    "loyalty": int(float(stat.get("spent") or 0) // 25),
+                    "loyalty": loyalty_pts,
                     "last": str(stat.get("last_dt") or "—"),
                     "initials": c_initials,
                 }
             )
 
     profiles = []
+    warehouses = []
+    price_lists = []
+    if frappe.db.exists("DocType", "Warehouse"):
+        wh_filters = {"is_group": 0, "disabled": 0}
+        if company:
+            wh_filters["company"] = company
+        warehouses = frappe.get_all("Warehouse", filters=wh_filters, pluck="name", order_by="name asc", limit_page_length=100)
+    if frappe.db.exists("DocType", "Price List"):
+        price_lists = frappe.get_all("Price List", filters={"selling": 1, "enabled": 1}, pluck="name", order_by="name asc", limit_page_length=100)
+
     if frappe.db.exists("DocType", "POS Profile"):
+        pr_filters = {"company": company} if company else {}
         raw_profiles = frappe.get_all(
             "POS Profile",
-            fields=["name", "warehouse", "selling_price_list", "currency", "disabled"],
+            filters=pr_filters,
+            fields=[
+                "name",
+                "owner",
+                "warehouse",
+                "selling_price_list",
+                "currency",
+                "disabled",
+                "customer",
+                "taxes_and_charges",
+                "write_off_limit",
+                "update_stock",
+                "allow_discount_change",
+                "allow_rate_change",
+                "validate_stock_on_save",
+                "hide_unavailable_items",
+            ],
             limit_page_length=50,
         )
         for pr in raw_profiles:
@@ -362,15 +340,33 @@ def get_pos_bootstrap():
                 "POS Payment Method",
                 filters={"parent": pr.name},
                 pluck="mode_of_payment",
+                order_by="idx asc",
+            )
+            user_rows = frappe.get_all(
+                "POS Profile User",
+                filters={"parent": pr.name},
+                pluck="user",
+                order_by="idx asc",
             )
             profiles.append(
                 {
                     "name": pr.name,
+                    "owner": pr.owner or "",
+                    "owner_name": frappe.db.get_value("User", pr.owner, "full_name") or pr.owner or "—",
                     "warehouse": pr.warehouse or "—",
                     "priceList": pr.selling_price_list or "Standard Selling",
                     "currency": pr.currency or currency,
                     "payments": ", ".join(pay_rows) if pay_rows else "Cash",
                     "active": not bool(pr.disabled),
+                    "customer": pr.customer or "",
+                    "taxes_and_charges": pr.taxes_and_charges or "",
+                    "write_off_limit": float(pr.write_off_limit or 0),
+                    "update_stock": bool(pr.update_stock),
+                    "allow_discount_change": bool(pr.allow_discount_change),
+                    "allow_rate_change": bool(pr.allow_rate_change),
+                    "validate_stock_on_save": bool(pr.validate_stock_on_save),
+                    "hide_unavailable_items": bool(pr.hide_unavailable_items),
+                    "users": user_rows,
                 }
             )
 
@@ -378,7 +374,21 @@ def get_pos_bootstrap():
     if frappe.db.exists("DocType", "POS Invoice"):
         raw_invs = frappe.get_all(
             "POS Invoice",
-            fields=["name", "customer", "customer_name", "posting_date", "posting_time", "status", "is_return", "grand_total", "docstatus"],
+            fields=[
+                "name",
+                "customer",
+                "customer_name",
+                "posting_date",
+                "posting_time",
+                "status",
+                "is_return",
+                "additional_discount_percentage",
+                "loyalty_points",
+                "loyalty_amount",
+                "grand_total",
+                "rounded_total",
+                "docstatus",
+            ],
             order_by="creation desc",
             limit_page_length=100,
         )
@@ -386,7 +396,7 @@ def get_pos_bootstrap():
             inv_items = frappe.get_all(
                 "POS Invoice Item",
                 filters={"parent": inv.name},
-                fields=["item_code", "item_name", "qty", "rate"],
+                fields=["item_code", "item_name", "qty", "rate", "price_list_rate", "discount_percentage"],
             )
             pay_method = frappe.db.get_value("Sales Invoice Payment", {"parent": inv.name}, "mode_of_payment") or "Cash"
             if inv.docstatus == 2:
@@ -405,9 +415,19 @@ def get_pos_bootstrap():
                     "time": str(inv.posting_time)[:5] if inv.posting_time else "",
                     "date": str(inv.posting_date or ""),
                     "items": [
-                        {"name": i.item_name or i.item_code, "item_code": i.item_code, "qty": abs(float(i.qty)), "price": float(i.rate)}
+                        {
+                            "name": i.item_name or i.item_code,
+                            "item_code": i.item_code,
+                            "qty": abs(float(i.qty)),
+                            "price": float(i.price_list_rate or i.rate),
+                            "discountPct": float(i.discount_percentage or 0),
+                        }
                         for i in inv_items
                     ],
+                    "discountPct": float(inv.additional_discount_percentage or 0),
+                    "loyalty_points": int(inv.loyalty_points or 0),
+                    "loyalty_amount": float(inv.loyalty_amount or 0),
+                    "total": abs(float(inv.rounded_total or inv.grand_total or 0)),
                     "pay": pay_method,
                     "status": status,
                 }
@@ -427,22 +447,62 @@ def get_pos_bootstrap():
                 {
                     "id": op.name,
                     "profile": op.pos_profile,
-                    "user": op.user,
+                    "user": frappe.db.get_value("User", op.user, "full_name") or op.user or "—",
                     "start": str(op.period_start_date)[:16] if op.period_start_date else "",
                     "amount": float(opening_amount),
                     "status": op.status or "Open",
                 }
             )
 
+    closing_entries = []
+    if frappe.db.exists("DocType", "POS Closing Entry"):
+        ce_filters = {"company": company} if company else {}
+        raw_ces = frappe.get_all(
+            "POS Closing Entry",
+            filters=ce_filters,
+            fields=["name", "pos_profile", "user", "period_end_date", "grand_total", "net_total", "status", "docstatus"],
+            order_by="creation desc",
+            limit_page_length=20,
+        )
+        for ce in raw_ces:
+            closing_entries.append(
+                {
+                    "id": ce.name,
+                    "profile": ce.pos_profile or "—",
+                    "user": frappe.db.get_value("User", ce.user, "full_name") or ce.user or "—",
+                    "end": str(ce.period_end_date)[:16] if ce.period_end_date else "—",
+                    "grand_total": float(ce.grand_total or 0),
+                    "status": ce.status or ("Submitted" if ce.docstatus == 1 else "Draft"),
+                }
+            )
+
+    role_permissions = _get_role_permissions_matrix()
+    staff_users = [
+        {
+            "user_id": u.name,
+            "name": u.full_name or u.name,
+            "pos_role": _get_user_pos_role_and_perms(u.name)[0],
+        }
+        for u in raw_users
+    ]
+
     return {
-        "user": {"name": full_name, "role": user_id, "initials": initials},
+        "user": {"name": full_name, "role": pos_role, "user_id": user_id, "initials": initials},
+        "pos_role": pos_role,
+        "permissions": permissions,
+        "role_permissions": role_permissions,
+        "staff_users": staff_users,
         "cashiers": cashiers,
         "company": company,
         "companies": companies,
         "customer_groups": customer_groups,
         "item_groups": item_groups,
         "tax_templates": tax_templates,
+        "tax_template_rates": tax_template_rates,
+        "warehouses": warehouses,
+        "price_lists": price_lists,
         "currencies": currencies,
+        "uoms": uoms,
         "currency": currency_symbol,
         "settings": saved_settings,
         "items": items,
@@ -450,6 +510,7 @@ def get_pos_bootstrap():
         "profiles": profiles,
         "invoices": invoices,
         "opening_entries": opening_entries,
+        "closing_entries": closing_entries,
     }
 
 
@@ -460,23 +521,31 @@ def create_customer(name, phone="", group="Retail"):
         frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
     )
     territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
-    doc = frappe.get_doc(
-        {
-            "doctype": "Customer",
-            "customer_name": name,
-            "customer_type": "Individual",
-            "customer_group": cust_group,
-            "territory": territory,
-            "mobile_no": phone,
-        }
+    company = _get_default_company()
+    default_lp = (
+        frappe.db.get_value("Loyalty Program", {"company": company}, "name")
+        if company and frappe.db.exists("DocType", "Loyalty Program")
+        else None
     )
+    doc_data = {
+        "doctype": "Customer",
+        "customer_name": name,
+        "customer_type": "Individual",
+        "customer_group": cust_group,
+        "territory": territory,
+        "mobile_no": phone,
+    }
+    if default_lp:
+        doc_data["loyalty_program"] = default_lp
+    doc = frappe.get_doc(doc_data)
     doc.insert(ignore_permissions=False)
     return {"name": doc.customer_name, "customer_id": doc.name, "phone": phone or "—", "group": cust_group}
 
 
 @frappe.whitelist()
-def create_item(name, item_code="", cat="General", price=0, stock=0, image=""):
+def create_item(name, item_code="", cat="General", price=0, stock=0, image="", discount_pct=0):
     """Create an Item in ERPNext and optionally attach an uploaded image."""
+    _require_perm("can_inventory")
     code = item_code or f"ITM-{frappe.generate_hash(length=5).upper()}"
     grp = cat if frappe.db.exists("Item Group", cat) else (
         frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
@@ -517,59 +586,314 @@ def create_item(name, item_code="", cat="General", price=0, stock=0, image=""):
         except Exception:
             saved_image_url = ""
 
+    disc_val = max(0.0, min(100.0, float(discount_pct or 0)))
+    if disc_val > 0:
+        raw_item_disc = frappe.db.get_default("velopos_item_discounts")
+        try:
+            item_disc_map = json.loads(raw_item_disc) if raw_item_disc else {}
+        except Exception:
+            item_disc_map = {}
+        item_disc_map[doc.item_code] = disc_val
+        frappe.db.set_default("velopos_item_discounts", json.dumps(item_disc_map))
+
+    opening_qty = float(stock or 0)
+    if opening_qty > 0:
+        company = _get_default_company()
+        warehouse = (
+            frappe.db.get_value("POS Profile", {"company": company, "disabled": 0}, "warehouse")
+            or frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name")
+        )
+        if warehouse:
+            try:
+                se = frappe.get_doc(
+                    {
+                        "doctype": "Stock Entry",
+                        "stock_entry_type": "Material Receipt",
+                        "company": company,
+                        "posting_date": today(),
+                        "items": [
+                            {
+                                "item_code": doc.item_code,
+                                "t_warehouse": warehouse,
+                                "qty": opening_qty,
+                                "basic_rate": max(1.0, float(price or 0)),
+                            }
+                        ],
+                    }
+                )
+                se.insert(ignore_permissions=True)
+                se.submit()
+            except Exception as e:
+                frappe.log_error(str(e), "VeloPOS Opening Stock Entry")
+
     return {
         "item_code": doc.item_code,
         "name": doc.item_name,
         "cat": grp,
         "price": float(price or 0),
+        "discountPct": disc_val,
         "stock": float(stock or 0),
         "image": saved_image_url,
     }
 
 
-@frappe.whitelist()
-def create_pos_profile(name, warehouse="", price_list="Standard Selling", currency="INR", payments="Cash", active=1):
-    """Create a POS Profile in ERPNext."""
-    company = _get_default_company()
-    wh = warehouse if frappe.db.exists("Warehouse", warehouse) else frappe.db.get_value(
-        "Warehouse", {"company": company, "is_group": 0}, "name"
+def _sync_pos_profile_fields(
+    doc,
+    company,
+    warehouse="",
+    price_list="Standard Selling",
+    currency="INR",
+    payments="Cash",
+    active=1,
+    customer="",
+    taxes_and_charges="",
+    write_off_limit=0,
+    users=None,
+    update_stock=1,
+    allow_discount_change=0,
+    allow_rate_change=0,
+    validate_stock_on_save=0,
+    hide_unavailable_items=0,
+):
+    """Populate and normalize ERPNext POS Profile fields from VeloPOS payload."""
+    wh = warehouse if (warehouse and frappe.db.exists("Warehouse", warehouse)) else frappe.db.get_value(
+        "Warehouse", {"company": company, "is_group": 0, "disabled": 0}, "name"
     )
-    pl = price_list if frappe.db.exists("Price List", price_list) else (
+    pl = price_list if (price_list and frappe.db.exists("Price List", price_list)) else (
         frappe.db.get_value("Price List", {"selling": 1, "enabled": 1}, "name") or "Standard Selling"
     )
-    write_off_acct = frappe.db.get_value("Company", company, "write_off_account") or frappe.db.get_value(
-        "Account", {"company": company, "is_group": 0, "root_type": "Expense"}, "name"
-    )
-    cost_center = frappe.db.get_value("Company", company, "cost_center") or frappe.db.get_value(
-        "Cost Center", {"company": company, "is_group": 0}, "name"
-    )
-    pay_list = [p.strip() for p in str(payments).split(",") if p.strip() and frappe.db.exists("Mode of Payment", p.strip())]
+    if not doc.write_off_account:
+        doc.write_off_account = frappe.db.get_value("Company", company, "write_off_account") or frappe.db.get_value(
+            "Account", {"company": company, "is_group": 0, "root_type": "Expense"}, "name"
+        )
+    if not doc.write_off_cost_center:
+        doc.write_off_cost_center = frappe.db.get_value("Company", company, "cost_center") or frappe.db.get_value(
+            "Cost Center", {"company": company, "is_group": 0}, "name"
+        )
+
+    pay_list = [p.strip() for p in str(payments or "").split(",") if p.strip()]
     if not pay_list:
         pay_list = [frappe.db.get_value("Mode of Payment", {"enabled": 1}, "name") or "Cash"]
+    for m in pay_list:
+        _ensure_mode_of_payment(m, company)
 
-    doc = frappe.get_doc(
-        {
-            "doctype": "POS Profile",
-            "__newname": name,
-            "company": company,
-            "warehouse": wh,
-            "selling_price_list": pl,
-            "currency": currency,
-            "disabled": 0 if int(active) else 1,
-            "write_off_account": write_off_acct,
-            "write_off_cost_center": cost_center,
-            "payments": [{"mode_of_payment": m, "default": 1 if idx == 0 else 0} for idx, m in enumerate(pay_list)],
-        }
+    if isinstance(users, str):
+        raw_u = users.strip()
+        if raw_u.startswith("["):
+            try:
+                user_list = json.loads(raw_u)
+            except Exception:
+                user_list = []
+        else:
+            user_list = [u.strip() for u in raw_u.split(",") if u.strip()]
+    elif isinstance(users, (list, tuple)):
+        user_list = [str(u).strip() for u in users if str(u).strip()]
+    else:
+        user_list = []
+    valid_users = [u for u in user_list if frappe.db.exists("User", u)]
+
+    doc.company = company
+    doc.warehouse = wh
+    doc.selling_price_list = pl
+    doc.currency = currency or "INR"
+    doc.disabled = 0 if int(active) else 1
+    doc.customer = customer if (customer and frappe.db.exists("Customer", customer)) else ""
+    doc.taxes_and_charges = (
+        taxes_and_charges
+        if (taxes_and_charges and frappe.db.exists("Sales Taxes and Charges Template", taxes_and_charges))
+        else ""
+    )
+    doc.write_off_limit = float(write_off_limit or 0)
+    doc.update_stock = 1 if int(update_stock) else 0
+    doc.allow_discount_change = 1 if int(allow_discount_change) else 0
+    doc.allow_rate_change = 1 if int(allow_rate_change) else 0
+    doc.validate_stock_on_save = 1 if int(validate_stock_on_save) else 0
+    doc.hide_unavailable_items = 1 if int(hide_unavailable_items) else 0
+
+    doc.set("payments", [
+        {"mode_of_payment": m, "default": 1 if idx == 0 else 0, "allow_in_returns": 1}
+        for idx, m in enumerate(pay_list)
+    ])
+    doc.set("applicable_for_users", [
+        {"user": u, "default": 1 if idx == 0 else 0}
+        for idx, u in enumerate(valid_users)
+    ])
+    return pay_list, valid_users
+
+
+def _serialize_pos_profile(doc):
+    pay_list = [p.mode_of_payment for p in (doc.payments or []) if p.mode_of_payment]
+    user_list = [u.user for u in (doc.applicable_for_users or []) if u.user]
+    return {
+        "name": doc.name,
+        "owner": doc.owner or "",
+        "owner_name": frappe.db.get_value("User", doc.owner, "full_name") or doc.owner or "—",
+        "warehouse": doc.warehouse or "—",
+        "priceList": doc.selling_price_list or "Standard Selling",
+        "currency": doc.currency or "INR",
+        "payments": ", ".join(pay_list) if pay_list else "Cash",
+        "active": not bool(doc.disabled),
+        "customer": doc.customer or "",
+        "taxes_and_charges": doc.taxes_and_charges or "",
+        "write_off_limit": float(doc.write_off_limit or 0),
+        "update_stock": bool(doc.update_stock),
+        "allow_discount_change": bool(doc.allow_discount_change),
+        "allow_rate_change": bool(doc.allow_rate_change),
+        "validate_stock_on_save": bool(doc.validate_stock_on_save),
+        "hide_unavailable_items": bool(doc.hide_unavailable_items),
+        "users": user_list,
+    }
+
+
+@frappe.whitelist()
+def create_pos_profile(
+    name,
+    warehouse="",
+    price_list="Standard Selling",
+    currency="INR",
+    payments="Cash",
+    active=1,
+    customer="",
+    taxes_and_charges="",
+    write_off_limit=0,
+    users=None,
+    update_stock=1,
+    allow_discount_change=0,
+    allow_rate_change=0,
+    validate_stock_on_save=0,
+    hide_unavailable_items=0,
+):
+    """Create a POS Profile in ERPNext."""
+    _require_perm("can_profiles")
+    company = _get_default_company()
+    doc = frappe.new_doc("POS Profile")
+    doc.set("__newname", name)
+    _sync_pos_profile_fields(
+        doc,
+        company,
+        warehouse=warehouse,
+        price_list=price_list,
+        currency=currency,
+        payments=payments,
+        active=active,
+        customer=customer,
+        taxes_and_charges=taxes_and_charges,
+        write_off_limit=write_off_limit,
+        users=users,
+        update_stock=update_stock,
+        allow_discount_change=allow_discount_change,
+        allow_rate_change=allow_rate_change,
+        validate_stock_on_save=validate_stock_on_save,
+        hide_unavailable_items=hide_unavailable_items,
     )
     doc.insert(ignore_permissions=False)
-    return {"name": doc.name, "warehouse": wh or "—", "priceList": pl, "currency": currency, "payments": ", ".join(pay_list), "active": bool(int(active))}
+    frappe.db.commit()
+    return _serialize_pos_profile(doc)
+
+
+@frappe.whitelist()
+def update_pos_profile(
+    name,
+    warehouse="",
+    price_list="Standard Selling",
+    currency="INR",
+    payments="Cash",
+    active=1,
+    customer="",
+    taxes_and_charges="",
+    write_off_limit=0,
+    users=None,
+    update_stock=1,
+    allow_discount_change=0,
+    allow_rate_change=0,
+    validate_stock_on_save=0,
+    hide_unavailable_items=0,
+):
+    """Update an existing POS Profile in ERPNext."""
+    _require_perm("can_profiles")
+    company = _get_default_company()
+    doc = frappe.get_doc("POS Profile", name)
+    if not int(active) and not doc.disabled:
+        open_entry = frappe.db.get_value("POS Opening Entry", {"pos_profile": name, "status": "Open", "docstatus": 1}, "name")
+        if open_entry:
+            frappe.throw(f"Cannot disable POS Profile '{name}' while shift {open_entry} is open. Close the shift in Daily Closing first.")
+    _sync_pos_profile_fields(
+        doc,
+        company,
+        warehouse=warehouse,
+        price_list=price_list,
+        currency=currency,
+        payments=payments,
+        active=active,
+        customer=customer,
+        taxes_and_charges=taxes_and_charges,
+        write_off_limit=write_off_limit,
+        users=users,
+        update_stock=update_stock,
+        allow_discount_change=allow_discount_change,
+        allow_rate_change=allow_rate_change,
+        validate_stock_on_save=validate_stock_on_save,
+        hide_unavailable_items=hide_unavailable_items,
+    )
+    doc.save(ignore_permissions=False)
+    frappe.db.commit()
+    return _serialize_pos_profile(doc)
 
 
 @frappe.whitelist()
 def toggle_pos_profile(name, active):
     """Enable or disable a POS Profile in ERPNext."""
+    _require_perm("can_profiles")
     frappe.db.set_value("POS Profile", name, "disabled", 0 if int(active) else 1)
     return {"status": "ok"}
+
+
+def _ensure_open_pos_entry(company, pos_profile):
+    """Ensure an open POS Opening Entry exists for the given POS Profile."""
+    if not pos_profile:
+        return
+    if frappe.db.count("POS Opening Entry", {"pos_profile": pos_profile, "status": "Open", "docstatus": 1}) > 0:
+        return
+    op = frappe.get_doc(
+        {
+            "doctype": "POS Opening Entry",
+            "period_start_date": frappe.utils.now_datetime(),
+            "company": company,
+            "pos_profile": pos_profile,
+            "user": frappe.session.user,
+            "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}],
+        }
+    )
+    op.insert(ignore_permissions=True)
+    op.submit()
+
+
+def _ensure_mode_of_payment(mode_name, company):
+    """Ensure Mode of Payment exists and has a default account for the company."""
+    if not mode_name:
+        return
+    bank_modes = ("Card", "UPI", "Cheque", "Credit Card", "Wire Transfer", "Bank Draft")
+    if not frappe.db.exists("Mode of Payment", mode_name):
+        mode_type = "Cash" if mode_name == "Cash" else ("Bank" if mode_name in bank_modes else "General")
+        mop = frappe.get_doc(
+            {
+                "doctype": "Mode of Payment",
+                "mode_of_payment": mode_name,
+                "enabled": 1,
+                "type": mode_type,
+            }
+        )
+        mop.insert(ignore_permissions=True)
+    if company and not frappe.db.exists("Mode of Payment Account", {"parent": mode_name, "company": company}):
+        default_acc = (
+            frappe.db.get_value("Company", company, "default_bank_account")
+            if mode_name in bank_modes
+            else None
+        ) or frappe.db.get_value("Company", company, "default_cash_account")
+        if default_acc:
+            mop = frappe.get_doc("Mode of Payment", mode_name)
+            mop.append("accounts", {"company": company, "default_account": default_acc})
+            mop.save(ignore_permissions=True)
 
 
 @frappe.whitelist()
@@ -587,57 +911,199 @@ def create_pos_invoice(order):
         )
         or frappe.db.get_value("POS Profile", {"company": company, "disabled": 0}, "name")
     )
+    _ensure_open_pos_entry(company, pos_profile)
 
-    if pos_profile and frappe.db.count(
-        "POS Opening Entry",
-        {"pos_profile": pos_profile, "user": frappe.session.user, "status": "Open", "docstatus": 1},
-    ) == 0:
-        op = frappe.get_doc(
+    raw_payments = order.get("payments") or []
+    if raw_payments:
+        payments = [
+            {"mode_of_payment": p.get("mode_of_payment") or "Cash", "amount": float(p.get("amount") or 0)}
+            for p in raw_payments
+            if float(p.get("amount") or 0) > 0
+        ]
+    else:
+        payments = [
             {
-                "doctype": "POS Opening Entry",
-                "period_start_date": frappe.utils.now_datetime(),
-                "company": company,
-                "pos_profile": pos_profile,
-                "user": frappe.session.user,
-                "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 0}],
+                "mode_of_payment": order.get("pay") or "Cash",
+                "amount": float(order.get("total") or 0),
             }
-        )
-        op.insert(ignore_permissions=True)
-        op.submit()
+        ]
+    for p in payments:
+        _ensure_mode_of_payment(p.get("mode_of_payment"), company)
+
+    invoice_items = []
+    for item in order.get("items", []):
+        row = {
+            "item_code": item.get("item_code") or item.get("name"),
+            "qty": float(item.get("qty", 1)),
+            "rate": float(item.get("price", 0)),
+        }
+        if item.get("uom"):
+            row["uom"] = item.get("uom")
+        if item.get("discountPct"):
+            row["discount_percentage"] = float(item.get("discountPct"))
+        if item.get("batch_no"):
+            row["batch_no"] = item.get("batch_no")
+        if item.get("serial_no"):
+            row["serial_no"] = item.get("serial_no")
+        invoice_items.append(row)
+
+    customer_id = order.get("customer_id") or order.get("cust")
+    loyalty_pts = int(order.get("loyalty_points") or 0)
+    loyalty_amt = float(order.get("loyalty_amount") or 0)
+    cust_lp = frappe.db.get_value("Customer", customer_id, "loyalty_program") if customer_id else None
+    lp_company = frappe.db.get_value("Loyalty Program", cust_lp, "company") if cust_lp else None
+    if cust_lp and lp_company != company:
+        company_lp = frappe.db.get_value("Loyalty Program", {"company": company}, "name")
+        cust_lp = company_lp
+    has_erp_loyalty = bool(loyalty_pts > 0 and cust_lp)
 
     doc_dict = {
         "doctype": "POS Invoice",
-        "customer": order.get("customer_id") or order.get("cust"),
+        "customer": customer_id,
         "company": company,
         "posting_date": order.get("date") or today(),
         "posting_time": nowtime(),
         "is_pos": 1,
-        "items": [
-            {
-                "item_code": item.get("item_code") or item.get("name"),
-                "qty": item.get("qty", 1),
-                "rate": item.get("price", 0),
-            }
-            for item in order.get("items", [])
-        ],
-        "payments": [
-            {
-                "mode_of_payment": order.get("pay") or "Cash",
-                "amount": order.get("total", 0),
-            }
-        ],
+        "items": invoice_items,
+        "payments": payments,
     }
+    if order.get("discountPct"):
+        doc_dict["additional_discount_percentage"] = float(order.get("discountPct"))
+    if loyalty_pts > 0 and loyalty_amt > 0:
+        if has_erp_loyalty:
+            doc_dict["loyalty_program"] = cust_lp
+            doc_dict["redeem_loyalty_points"] = 1
+            doc_dict["loyalty_points"] = loyalty_pts
+            doc_dict["loyalty_amount"] = loyalty_amt
+        else:
+            doc_dict["discount_amount"] = float(doc_dict.get("discount_amount") or 0) + loyalty_amt
+    if order.get("writeOff"):
+        doc_dict["write_off_amount"] = float(order.get("writeOff"))
     if pos_profile:
         doc_dict["pos_profile"] = pos_profile
 
+    cfg = {}
+    raw_cfg = frappe.db.get_default("velopos_settings")
+    if raw_cfg:
+        try:
+            cfg = json.loads(raw_cfg)
+        except Exception:
+            cfg = {}
+    profile_tax = frappe.db.get_value("POS Profile", pos_profile, "taxes_and_charges") if pos_profile else None
+    cfg_tax = cfg.get("taxTemplate")
+    if cfg_tax and not frappe.db.exists("Sales Taxes and Charges Template", cfg_tax):
+        cfg_tax = None
+    erp_default_tax = (
+        frappe.db.get_value(
+            "Sales Taxes and Charges Template",
+            {"company": company, "is_default": 1, "disabled": 0},
+            "name",
+        )
+        if company and frappe.db.exists("DocType", "Sales Taxes and Charges Template")
+        else None
+    )
+    tax_template = profile_tax or cfg_tax or erp_default_tax
+    if tax_template:
+        doc_dict["taxes_and_charges"] = tax_template
+    if cfg.get("rounding") is False:
+        doc_dict["disable_rounded_total"] = 1
+
     doc = frappe.get_doc(doc_dict)
     doc.set_missing_values()
+    if tax_template and not doc.taxes:
+        doc.taxes_and_charges = tax_template
+        doc.set_taxes()
+    doc.calculate_taxes_and_totals()
+    if doc.loyalty_program and frappe.db.get_value("Loyalty Program", doc.loyalty_program, "company") != doc.company:
+        doc.loyalty_program = cust_lp or ""
     doc.insert(ignore_permissions=False)
-    doc.submit()
+    if order.get("status") != "Draft":
+        doc.submit()
+        if loyalty_pts > 0 and not has_erp_loyalty and customer_id:
+            raw_redeemed = frappe.db.get_default("velopos_loyalty_redeemed")
+            try:
+                redeemed_map = json.loads(raw_redeemed) if raw_redeemed else {}
+            except Exception:
+                redeemed_map = {}
+            redeemed_map[customer_id] = int(redeemed_map.get(customer_id, 0)) + loyalty_pts
+            frappe.db.set_default("velopos_loyalty_redeemed", json.dumps(redeemed_map))
 
     return {
         "status": "ok",
         "invoice": doc.name,
+        "docstatus": doc.docstatus,
+    }
+
+
+@frappe.whitelist()
+def setup_default_loyalty_program():
+    """Create a default ERPNext Loyalty Program for the company and link it to Customers."""
+    company = _get_default_company()
+    if not company or not frappe.db.exists("DocType", "Loyalty Program"):
+        return {"status": "error", "message": "Company or Loyalty Program DocType missing"}
+
+    lp_name = frappe.db.get_value("Loyalty Program", {"company": company}, "name")
+    if not lp_name:
+        expense_account = frappe.db.get_value(
+            "Account",
+            {"company": company, "is_group": 0, "root_type": "Expense"},
+            "name",
+        )
+        cost_center = frappe.db.get_value("Company", company, "cost_center") or frappe.db.get_value(
+            "Cost Center", {"company": company, "is_group": 0}, "name"
+        )
+        lp_title = (
+            f"VeloPOS Loyalty - {company}"
+            if frappe.db.exists("Loyalty Program", "VeloPOS Loyalty")
+            else "VeloPOS Loyalty"
+        )
+        lp = frappe.get_doc(
+            {
+                "doctype": "Loyalty Program",
+                "loyalty_program_name": lp_title,
+                "loyalty_program_type": "Single Tier Program",
+                "from_date": today(),
+                "company": company,
+                "conversion_factor": 1.0,
+                "expense_account": expense_account,
+                "cost_center": cost_center,
+                "collection_rules": [
+                    {
+                        "tier_name": "Standard",
+                        "min_spent": 0,
+                        "collection_factor": 10,
+                    }
+                ],
+            }
+        )
+        lp.insert(ignore_permissions=True)
+        lp_name = lp.name
+
+    updated = 0
+    for cu_name in frappe.get_all("Customer", filters={"disabled": 0}, pluck="name"):
+        if not frappe.db.get_value("Customer", cu_name, "loyalty_program"):
+            frappe.db.set_value("Customer", cu_name, "loyalty_program", lp_name)
+            updated += 1
+    frappe.db.commit()
+    return {"status": "ok", "loyalty_program": lp_name, "customers_linked": updated}
+
+
+@frappe.whitelist()
+def lookup_barcode(code):
+    """Resolve a scanned barcode, serial_no, batch_no, or item_code to an Item."""
+    from erpnext.selling.page.point_of_sale.point_of_sale import search_for_serial_or_batch_or_barcode_number
+
+    res = search_for_serial_or_batch_or_barcode_number(code) or {}
+    item_code = res.get("item_code")
+    if not item_code and frappe.db.exists("Item", {"item_code": code, "disabled": 0}):
+        item_code = code
+    if not item_code:
+        return None
+    return {
+        "item_code": item_code,
+        "barcode": res.get("barcode"),
+        "batch_no": res.get("batch_no"),
+        "serial_no": res.get("serial_no"),
     }
 
 
@@ -660,6 +1126,7 @@ def submit_pos_invoice(invoice_id):
 @frappe.whitelist()
 def cancel_pos_invoice(invoice_id):
     """Cancel a submitted POS/Sales Invoice in ERPNext."""
+    _require_perm("can_cancel")
     dt = _resolve_invoice_doctype(invoice_id)
     doc = frappe.get_doc(dt, invoice_id)
     if doc.docstatus == 1:
@@ -670,7 +1137,21 @@ def cancel_pos_invoice(invoice_id):
 @frappe.whitelist()
 def create_return_invoice(invoice_id, reason=""):
     """Create and submit a Return / Credit Note POS/Sales Invoice in ERPNext."""
+    _require_perm("can_returns")
     dt = _resolve_invoice_doctype(invoice_id)
+    raw_cfg = frappe.db.get_default("velopos_settings")
+    if raw_cfg:
+        try:
+            cfg = json.loads(raw_cfg)
+            limit_days = int(cfg.get("returnDaysLimit") or 0)
+            if limit_days > 0:
+                posting_dt = frappe.db.get_value(dt, invoice_id, "posting_date")
+                if posting_dt and frappe.utils.date_diff(today(), posting_dt) > limit_days:
+                    frappe.throw(f"Return period expired: invoice is older than {limit_days} days")
+        except frappe.ValidationError:
+            raise
+        except Exception:
+            pass
     if dt == "Sales Invoice":
         from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
     else:
@@ -679,20 +1160,304 @@ def create_return_invoice(invoice_id, reason=""):
     ret_doc = make_sales_return(invoice_id)
     if reason:
         ret_doc.remarks = reason
+    if dt == "POS Invoice" and getattr(ret_doc, "pos_profile", None):
+        _ensure_open_pos_entry(ret_doc.company or _get_default_company(), ret_doc.pos_profile)
+    ret_doc.calculate_taxes_and_totals()
+    ret_total = float(ret_doc.rounded_total or ret_doc.grand_total or 0)
+    ret_doc.write_off_amount = 0
+    if ret_doc.get("payments"):
+        for idx, p in enumerate(ret_doc.payments):
+            p.amount = ret_total if idx == 0 else 0
+    ret_doc.paid_amount = ret_total
     ret_doc.insert(ignore_permissions=False)
     ret_doc.submit()
     return {"status": "ok", "return_invoice": ret_doc.name}
 
 
 @frappe.whitelist()
+def bulk_import_items(rows):
+    """Bulk import Items (with optional discount, barcode, and opening stock) from CSV rows."""
+    _require_perm("can_inventory")
+    if isinstance(rows, str):
+        rows = json.loads(rows)
+
+    company = _get_default_company()
+    warehouse = (
+        frappe.db.get_value("POS Profile", {"company": company, "disabled": 0}, "warehouse")
+        or frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name")
+    )
+    default_grp = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+    default_uom = frappe.db.get_value("UOM", {"name": "Nos"}, "name") or frappe.db.get_value("UOM", {}, "name") or "Nos"
+
+    raw_item_disc = frappe.db.get_default("velopos_item_discounts")
+    try:
+        item_disc_map = json.loads(raw_item_disc) if raw_item_disc else {}
+    except Exception:
+        item_disc_map = {}
+
+    created, skipped, errors, stock_entries, imported_items = 0, 0, [], [], []
+    for r in rows or []:
+        name = str(r.get("name") or "").strip()
+        if not name:
+            continue
+        code = str(r.get("item_code") or "").strip() or f"ITM-{frappe.generate_hash(length=5).upper()}"
+        if frappe.db.exists("Item", code):
+            skipped += 1
+            continue
+
+        cat = str(r.get("category") or r.get("cat") or "").strip()
+        grp = cat if (cat and frappe.db.exists("Item Group", cat)) else default_grp
+        uom_val = str(r.get("uom") or "").strip()
+        uom = uom_val if (uom_val and frappe.db.exists("UOM", uom_val)) else default_uom
+        price = max(0.0, float(r.get("price") or 0))
+        disc = max(0.0, min(100.0, float(r.get("discount_pct") or r.get("discountPct") or 0)))
+        stock = max(0.0, float(r.get("stock") or r.get("opening_stock") or 0))
+        barcode = str(r.get("barcode") or "").strip()
+
+        try:
+            item_dict = {
+                "doctype": "Item",
+                "item_code": code,
+                "item_name": name,
+                "item_group": grp,
+                "stock_uom": uom,
+                "is_stock_item": 1,
+                "is_sales_item": 1,
+                "standard_rate": price,
+            }
+            if barcode:
+                item_dict["barcodes"] = [{"barcode": barcode}]
+            doc = frappe.get_doc(item_dict)
+            doc.insert(ignore_permissions=False)
+            created += 1
+
+            if disc > 0:
+                item_disc_map[doc.item_code] = disc
+            if stock > 0 and warehouse:
+                stock_entries.append(
+                    {
+                        "item_code": doc.item_code,
+                        "t_warehouse": warehouse,
+                        "qty": stock,
+                        "basic_rate": max(1.0, price),
+                    }
+                )
+            imported_items.append(
+                {
+                    "item_code": doc.item_code,
+                    "name": doc.item_name,
+                    "cat": grp,
+                    "price": price,
+                    "discountPct": disc,
+                    "uom": uom,
+                    "barcodes": [barcode] if barcode else [],
+                    "stock": stock,
+                    "reorder": 10,
+                    "image": "",
+                }
+            )
+        except Exception as e:
+            errors.append(f"{code}: {e}")
+
+    if item_disc_map:
+        frappe.db.set_default("velopos_item_discounts", json.dumps(item_disc_map))
+
+    if stock_entries and warehouse:
+        try:
+            se = frappe.get_doc(
+                {
+                    "doctype": "Stock Entry",
+                    "stock_entry_type": "Material Receipt",
+                    "company": company,
+                    "posting_date": today(),
+                    "items": stock_entries,
+                }
+            )
+            se.insert(ignore_permissions=True)
+            se.submit()
+        except Exception as e:
+            errors.append(f"Stock Entry: {e}")
+
+    return {"created": created, "skipped": skipped, "errors": errors, "items": imported_items}
+
+
+@frappe.whitelist()
+def bulk_import_customers(rows):
+    """Bulk import Customers from CSV rows."""
+    if isinstance(rows, str):
+        rows = json.loads(rows)
+
+    company = _get_default_company()
+    default_lp = (
+        frappe.db.get_value("Loyalty Program", {"company": company}, "name")
+        if company and frappe.db.exists("DocType", "Loyalty Program")
+        else None
+    )
+    default_grp = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+    territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+
+    created, skipped, errors, imported_customers = 0, 0, [], []
+    for r in rows or []:
+        cname = str(r.get("name") or r.get("customer_name") or "").strip()
+        if not cname:
+            continue
+        if frappe.db.exists("Customer", {"customer_name": cname}):
+            skipped += 1
+            continue
+
+        phone = str(r.get("phone") or r.get("mobile_no") or "").strip()
+        grp_val = str(r.get("group") or r.get("customer_group") or "").strip()
+        grp = grp_val if (grp_val and frappe.db.exists("Customer Group", grp_val)) else default_grp
+        try:
+            cust_dict = {
+                "doctype": "Customer",
+                "customer_name": cname,
+                "customer_type": "Individual",
+                "customer_group": grp,
+                "territory": territory,
+                "mobile_no": phone,
+            }
+            if default_lp:
+                cust_dict["loyalty_program"] = default_lp
+            doc = frappe.get_doc(cust_dict)
+            doc.insert(ignore_permissions=False)
+            created += 1
+            initials = "".join([w[0] for w in cname.split()[:2]]).upper() or "C"
+            imported_customers.append(
+                {
+                    "name": doc.customer_name,
+                    "customer_id": doc.name,
+                    "phone": phone or "—",
+                    "group": grp,
+                    "spent": 0,
+                    "orders": 0,
+                    "loyalty": 0,
+                    "last": "—",
+                    "initials": initials,
+                }
+            )
+        except Exception as e:
+            errors.append(f"{cname}: {e}")
+
+    return {"created": created, "skipped": skipped, "errors": errors, "customers": imported_customers}
+
+
+@frappe.whitelist()
 def save_pos_settings(settings):
     """Persist VeloPOS settings and default company in Frappe."""
+    _require_perm("can_settings")
     if isinstance(settings, str):
         settings = json.loads(settings)
     frappe.db.set_default("velopos_settings", json.dumps(settings))
     if settings.get("company") and frappe.db.exists("Company", settings.get("company")):
         frappe.defaults.set_user_default("Company", settings.get("company"))
     return {"status": "ok"}
+
+
+@frappe.whitelist()
+def save_role_permissions(role_permissions):
+    """Persist 4-tier role permission matrix (CEO / Administrator only)."""
+    pos_role, _ = _get_user_pos_role_and_perms()
+    if pos_role not in ("CEO", "Administrator"):
+        frappe.throw("Only CEO or Administrator can modify role permissions", frappe.PermissionError)
+    if isinstance(role_permissions, str):
+        role_permissions = json.loads(role_permissions)
+    matrix = _get_role_permissions_matrix()
+    for role, perms in (role_permissions or {}).items():
+        if role in matrix and isinstance(perms, dict):
+            for k in matrix[role]:
+                if k in perms:
+                    matrix[role][k] = bool(perms[k])
+    frappe.db.set_default("velopos_role_permissions", json.dumps(matrix))
+    frappe.db.commit()
+    return {"status": "ok", "role_permissions": matrix}
+
+
+@frappe.whitelist()
+def assign_user_pos_role(user_id, pos_role):
+    """Assign a VeloPOS role (CEO, Store Manager, Cashier) to an ERPNext User."""
+    caller_role, _ = _get_user_pos_role_and_perms()
+    if caller_role not in ("CEO", "Administrator"):
+        frappe.throw("Only CEO or Administrator can assign roles", frappe.PermissionError)
+    if pos_role not in ("CEO", "Administrator", "Store Manager", "Cashier"):
+        frappe.throw(f"Invalid role: {pos_role}")
+    if user_id == "Administrator":
+        return {"status": "ok"}
+
+    _ensure_pos_roles()
+    user_doc = frappe.get_doc("User", user_id)
+    managed_roles = {"CEO", "Store Manager", "Cashier", "System Manager", "Sales Manager"}
+    user_doc.set("roles", [r for r in user_doc.roles if r.role not in managed_roles])
+    target_frappe_role = "System Manager" if pos_role == "Administrator" else pos_role
+    user_doc.append("roles", {"role": target_frappe_role})
+
+    # Ensure required ERPNext base roles so DocType operations succeed
+    existing_roles = {r.role for r in user_doc.roles}
+    required_base = ["Sales User", "Accounts User"]
+    if pos_role in ("CEO", "Store Manager"):
+        required_base.extend(["Sales Manager", "Item Manager", "Stock User"])
+    for base_role in required_base:
+        if base_role not in existing_roles and frappe.db.exists("Role", base_role):
+            user_doc.append("roles", {"role": base_role})
+
+    user_doc.save(ignore_permissions=True)
+    frappe.db.commit()
+    return {"status": "ok", "user_id": user_id, "pos_role": pos_role}
+
+
+@frappe.whitelist()
+def get_shift_entries(entry_type="opening", start=0, page_length=20):
+    """Fetch paginated POS Opening or Closing Entries from ERPNext."""
+    company = _get_default_company()
+    start = int(start or 0)
+    page_length = min(100, max(1, int(page_length or 20)))
+    rows = []
+    if entry_type == "closing":
+        if frappe.db.exists("DocType", "POS Closing Entry"):
+            ce_filters = {"company": company} if company else {}
+            raw_ces = frappe.get_all(
+                "POS Closing Entry",
+                filters=ce_filters,
+                fields=["name", "pos_profile", "user", "period_end_date", "grand_total", "status", "docstatus"],
+                order_by="creation desc",
+                start=start,
+                page_length=page_length,
+            )
+            for ce in raw_ces:
+                rows.append(
+                    {
+                        "id": ce.name,
+                        "profile": ce.pos_profile or "—",
+                        "user": frappe.db.get_value("User", ce.user, "full_name") or ce.user or "—",
+                        "end": str(ce.period_end_date)[:16] if ce.period_end_date else "—",
+                        "grand_total": float(ce.grand_total or 0),
+                        "status": ce.status or ("Submitted" if ce.docstatus == 1 else "Draft"),
+                    }
+                )
+    else:
+        if frappe.db.exists("DocType", "POS Opening Entry"):
+            op_filters = {"company": company} if company else {}
+            raw_ops = frappe.get_all(
+                "POS Opening Entry",
+                filters=op_filters,
+                fields=["name", "pos_profile", "user", "period_start_date", "status"],
+                order_by="creation desc",
+                start=start,
+                page_length=page_length,
+            )
+            for op in raw_ops:
+                opening_amount = frappe.db.get_value("POS Opening Entry Detail", {"parent": op.name}, "opening_amount") or 0
+                rows.append(
+                    {
+                        "id": op.name,
+                        "profile": op.pos_profile or "—",
+                        "user": frappe.db.get_value("User", op.user, "full_name") or op.user or "—",
+                        "start": str(op.period_start_date)[:16] if op.period_start_date else "—",
+                        "amount": float(opening_amount),
+                        "status": op.status or "Open",
+                    }
+                )
+    return {"entries": rows, "has_more": len(rows) == page_length}
 
 
 @frappe.whitelist()
@@ -750,7 +1515,7 @@ def create_pos_opening_entry(pos_profile="", opening_amount=0):
 @frappe.whitelist()
 def create_pos_closing_entry(closing_amount=0):
     """Close the currently open POS Opening Entry in ERPNext."""
-    from erpnext.accounts.doctype.pos_opening_entry.pos_opening_entry import make_closing_entry_from_opening
+    from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import make_closing_entry_from_opening
 
     company = _get_default_company()
     open_name = frappe.db.get_value(
@@ -768,4 +1533,15 @@ def create_pos_closing_entry(closing_amount=0):
             row.closing_amount = float(closing_amount or 0)
     closing_doc.insert(ignore_permissions=False)
     closing_doc.submit()
-    return {"status": "ok", "closing_entry": closing_doc.name}
+    return {
+        "status": "ok",
+        "closing_entry": closing_doc.name,
+        "entry": {
+            "id": closing_doc.name,
+            "profile": closing_doc.pos_profile or "—",
+            "user": frappe.db.get_value("User", closing_doc.user, "full_name") or closing_doc.user or "—",
+            "end": str(closing_doc.period_end_date)[:16] if closing_doc.period_end_date else "—",
+            "grand_total": float(closing_doc.grand_total or 0),
+            "status": closing_doc.status or "Submitted",
+        },
+    }

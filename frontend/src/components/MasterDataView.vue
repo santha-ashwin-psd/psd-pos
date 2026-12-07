@@ -6,9 +6,14 @@
         <div style="font-size: 18px; font-weight: 700; letter-spacing: -0.2px">Customers ({{ filteredCustomers.length }})</div>
         <div style="font-size: 12.5px; color: var(--text-muted)">Customer directory, purchase history & loyalty points</div>
       </div>
-      <button class="btn btn-primary btn-sm" @click="newCust.group = state.customerGroups[0] || ''; showNewCustModal = true">
-        <i class="ti ti-user-plus"></i> New Customer
-      </button>
+      <div style="display: flex; gap: 8px; align-items: center">
+        <button class="btn btn-secondary btn-sm" @click="openBulkImport('customers')">
+          <i class="ti ti-upload"></i> Bulk Import
+        </button>
+        <button class="btn btn-primary btn-sm" @click="newCust.group = state.customerGroups[0] || ''; showNewCustModal = true">
+          <i class="ti ti-user-plus"></i> New Customer
+        </button>
+      </div>
     </div>
     <div class="card" style="flex: 1; overflow: auto">
       <table class="data-table">
@@ -24,7 +29,7 @@
         </thead>
         <tbody>
           <tr
-            v-for="cu in filteredCustomers"
+            v-for="cu in pagedCustomers"
             :key="cu.name"
             :class="{ selected: selCust?.name === cu.name }"
             style="cursor: pointer"
@@ -45,6 +50,8 @@
         </tbody>
       </table>
     </div>
+
+    <PagerBar v-model="custPage" :total="filteredCustomers.length" :page-size="12" />
 
     <!-- Customer Slide-Over Drawer -->
     <div v-if="selCust" class="drawer-backdrop" @click.self="selCust = null">
@@ -145,6 +152,9 @@
         <select v-model="invCat" class="form-control" style="width: 150px">
           <option v-for="cat in categories" :key="cat" :value="cat">{{ cat }}</option>
         </select>
+        <button class="btn btn-secondary btn-sm" @click="openBulkImport('items')">
+          <i class="ti ti-upload"></i> Bulk Import
+        </button>
         <button class="btn btn-primary btn-sm" @click="newItem.cat = state.itemGroups[0] || ''; showNewItemModal = true">
           <i class="ti ti-plus"></i> Add Item
         </button>
@@ -165,7 +175,13 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="p in filteredItems" :key="p.id">
+          <tr
+            v-for="p in pagedItems"
+            :key="p.id"
+            :class="{ selected: selItem?.id === p.id }"
+            style="cursor: pointer"
+            @click="selItem = p"
+          >
             <td>
               <div style="display: flex; align-items: center; gap: 10px">
                 <div class="prod-emoji" style="width: 32px; height: 32px; font-size: 15px">
@@ -189,6 +205,67 @@
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <PagerBar v-model="itemPage" :total="filteredItems.length" :page-size="12" />
+
+    <!-- Item Slide-Over Drawer -->
+    <div v-if="selItem" class="drawer-backdrop" @click.self="selItem = null">
+      <aside class="drawer-panel">
+        <div class="dp-head">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <div class="prod-emoji" style="width: 38px; height: 38px; font-size: 18px">
+              <img v-if="selItem.image" :src="selItem.image" :alt="selItem.name" />
+              <span v-else-if="selItem.emoji">{{ selItem.emoji }}</span>
+              <i v-else class="ti ti-package"></i>
+            </div>
+            <div>
+              <div style="font-weight: 700; font-size: 15px">{{ selItem.name }}</div>
+              <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono)">{{ selItem.item_code }}</div>
+            </div>
+          </div>
+          <button class="icon-btn" @click="selItem = null"><i class="ti ti-x"></i></button>
+        </div>
+        <div class="dp-scroll">
+          <div class="dp-hero">
+            <div>
+              <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted)">
+                Selling Price
+              </div>
+              <div style="font-size: 24px; font-weight: 700; font-family: var(--font-mono); color: var(--accent)">
+                {{ c }}{{ selItem.discountPct ? (selItem.price * (1 - selItem.discountPct / 100)).toFixed(2) : selItem.price }}
+              </div>
+              <div v-if="selItem.discountPct" style="font-size: 12px; color: var(--text-muted)">
+                <span style="text-decoration: line-through">{{ c }}{{ selItem.price }}</span>
+                <span class="badge badge-ok" style="margin-left: 6px">-{{ selItem.discountPct }}%</span>
+              </div>
+            </div>
+            <span
+              class="badge"
+              :class="selItem.stock <= 0 ? 'badge-danger' : selItem.stock <= selItem.reorder ? 'badge-warn' : 'badge-ok'"
+            >
+              {{ selItem.stock <= 0 ? 'Out of Stock' : selItem.stock <= selItem.reorder ? 'Low Stock' : 'In Stock' }}
+            </span>
+          </div>
+
+          <div class="dp-card" style="margin-bottom: 0">
+            <div class="dp-sec-lbl">Item Details</div>
+            <div class="dp-row"><span>Category</span><b>{{ selItem.cat }}</b></div>
+            <div class="dp-row"><span>UOM</span><b>{{ selItem.uom || 'Nos' }}</b></div>
+            <div class="dp-row"><span>Current Stock</span><b style="font-family: var(--font-mono)">{{ selItem.stock }}</b></div>
+            <div class="dp-row"><span>Reorder Level</span><b style="font-family: var(--font-mono)">{{ selItem.reorder }}</b></div>
+            <div v-if="selItem.barcodes?.length" class="dp-row">
+              <span>Barcodes</span>
+              <b style="font-family: var(--font-mono)">{{ selItem.barcodes.join(', ') }}</b>
+            </div>
+          </div>
+        </div>
+        <div class="dp-acts" style="background: var(--bg-surface)">
+          <button class="btn btn-primary btn-sm" style="flex: 1" @click="addItemToPos(selItem)">
+            <i class="ti ti-shopping-cart-plus"></i> Add to POS Cart
+          </button>
+        </div>
+      </aside>
     </div>
 
     <div v-if="showNewItemModal" class="modal-backdrop" @click.self="showNewItemModal = false">
@@ -248,10 +325,14 @@
               </select>
             </div>
           </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
             <div>
               <label class="form-label">Selling Price ({{ c }})</label>
               <input v-model.number="newItem.price" type="number" min="0" class="form-control" />
+            </div>
+            <div>
+              <label class="form-label">Item Discount (%)</label>
+              <input v-model.number="newItem.discountPct" type="number" min="0" max="100" class="form-control" />
             </div>
             <div>
               <label class="form-label">Opening Stock</label>
@@ -295,8 +376,10 @@
             <th>Profile Name</th>
             <th>Warehouse</th>
             <th>Price List</th>
-            <th>Currency</th>
+            <th>Customer</th>
             <th>Payment Methods</th>
+            <th>Users</th>
+            <th>Created By</th>
             <th>Status</th>
             <th style="text-align: right">Actions</th>
           </tr>
@@ -306,14 +389,28 @@
             <td style="font-weight: 600">{{ pr.name }}</td>
             <td>{{ pr.warehouse }}</td>
             <td>{{ pr.priceList }}</td>
-            <td style="font-family: var(--font-mono)">{{ pr.currency }}</td>
+            <td>{{ pr.customer || '—' }}</td>
             <td>{{ pr.payments }}</td>
+            <td style="font-size: 12px; color: var(--text-muted)">
+              {{ pr.users?.length ? pr.users.join(', ') : 'All Users' }}
+            </td>
+            <td style="font-size: 12px; color: var(--text-muted)">
+              {{ pr.owner_name || pr.owner || '—' }}
+            </td>
             <td>
               <span class="badge" :class="pr.active ? 'badge-ok' : 'badge-warn'">
                 {{ pr.active ? 'Active' : 'Inactive' }}
               </span>
             </td>
-            <td style="text-align: right">
+            <td style="text-align: right; white-space: nowrap">
+              <button
+                class="btn btn-secondary btn-sm"
+                style="margin-right: 6px"
+                title="View & Edit POS Profile"
+                @click="openEditProfile(pr)"
+              >
+                <i class="ti ti-eye"></i>
+              </button>
               <button
                 class="btn btn-secondary btn-sm"
                 @click="toggleProfile(pr)"
@@ -326,67 +423,133 @@
       </table>
     </div>
 
-    <!-- New POS Profile Modal -->
+    <!-- New / Edit POS Profile Modal -->
     <div v-if="showNewProfileModal" class="modal-backdrop" @click.self="showNewProfileModal = false">
-      <div class="modal-box" style="max-width: 460px">
+      <div class="modal-box" style="max-width: 560px">
         <div class="modal-head">
           <div style="display: flex; align-items: center; gap: 10px">
             <div class="kpi-icon" style="width: 32px; height: 32px; font-size: 16px">
               <i class="ti ti-id-badge-2"></i>
             </div>
             <div>
-              <div style="font-weight: 700; font-size: 15px; line-height: 1.2">New POS Profile</div>
+              <div style="font-weight: 700; font-size: 15px; line-height: 1.2">
+                {{ editingProfileName ? 'Edit POS Profile' : 'New POS Profile' }}
+              </div>
               <div style="font-size: 11.5px; font-weight: 400; color: var(--text-muted)">
-                Configure terminal warehouse, price list & payments
+                {{ editingProfileOwner ? `Created by ${editingProfileOwner} · ` : '' }}Synced directly with ERPNext POS Profile
               </div>
             </div>
           </div>
           <button class="icon-btn" @click="showNewProfileModal = false"><i class="ti ti-x"></i></button>
         </div>
-        <div class="modal-body" style="display: flex; flex-direction: column; gap: 13px">
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px; max-height: 70vh; overflow-y: auto">
           <div>
             <label class="form-label">Profile Name</label>
-            <input v-model="newProfile.name" class="form-control" placeholder="e.g. Store 2 · Counter A" />
+            <input
+              v-model="newProfile.name"
+              class="form-control"
+              :disabled="Boolean(editingProfileName)"
+              placeholder="e.g. Store 2 · Counter A"
+            />
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
             <div>
               <label class="form-label">Warehouse</label>
-              <input v-model="newProfile.warehouse" class="form-control" placeholder="Stores - SR" />
+              <select v-if="state.warehouses.length" v-model="newProfile.warehouse" class="form-control">
+                <option v-for="wh in state.warehouses" :key="wh" :value="wh">{{ wh }}</option>
+              </select>
+              <input v-else v-model="newProfile.warehouse" class="form-control" placeholder="Stores - P" />
             </div>
             <div>
               <label class="form-label">Price List</label>
-              <input v-model="newProfile.priceList" class="form-control" placeholder="Standard Selling" />
+              <select v-if="state.priceLists.length" v-model="newProfile.priceList" class="form-control">
+                <option v-for="pl in state.priceLists" :key="pl" :value="pl">{{ pl }}</option>
+              </select>
+              <input v-else v-model="newProfile.priceList" class="form-control" placeholder="Standard Selling" />
             </div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
             <div>
+              <label class="form-label">Default Customer</label>
+              <select v-model="newProfile.customer" class="form-control">
+                <option value="">None</option>
+                <option v-for="cu in state.customers" :key="cu.customer_id || cu.name" :value="cu.customer_id || cu.name">
+                  {{ cu.name }}
+                </option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label">Tax Template</label>
+              <select v-model="newProfile.taxes_and_charges" class="form-control">
+                <option value="">None</option>
+                <option v-for="t in state.taxTemplates" :key="t" :value="t">{{ t }}</option>
+              </select>
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px">
+            <div>
               <label class="form-label">Currency</label>
               <select v-model="newProfile.currency" class="form-control">
-                <option value="INR">INR — Indian Rupee</option>
-                <option value="USD">USD — US Dollar</option>
-                <option value="EUR">EUR — Euro</option>
+                <option v-for="cu in state.currencies" :key="cu.name" :value="cu.name">
+                  {{ cu.name }}{{ cu.symbol ? ` (${cu.symbol})` : '' }} — {{ cu.currency_name || cu.name }}
+                </option>
               </select>
+            </div>
+            <div>
+              <label class="form-label">Write-off Limit</label>
+              <input v-model.number="newProfile.write_off_limit" type="number" min="0" step="0.01" class="form-control" />
             </div>
             <div>
               <label class="form-label">Payment Methods</label>
               <input v-model="newProfile.payments" class="form-control" placeholder="Cash, Card, UPI" />
             </div>
           </div>
-          <div class="toggle-row" style="padding: 8px 0 0; border-top: 1px solid var(--border); border-bottom: none">
-            <div>
-              <div class="toggle-title">Active Profile</div>
-              <div class="toggle-desc">Make this profile available on POS terminals</div>
+          <div v-if="state.staffUsers.length">
+            <label class="form-label">Applicable Users (leave empty for all users)</label>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px">
+              <button
+                v-for="u in state.staffUsers"
+                :key="u.user_id"
+                type="button"
+                class="btn btn-sm"
+                :class="newProfile.users.includes(u.user_id) ? 'btn-primary' : 'btn-secondary'"
+                @click="toggleProfileUser(u.user_id)"
+              >
+                {{ u.name }}
+              </button>
             </div>
-            <label class="toggle-switch">
-              <input v-model="newProfile.active" type="checkbox" />
-              <span class="toggle-slider"></span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border)">
+            <label class="toggle-row" style="padding: 4px 0; border: none">
+              <span style="font-size: 12.5px">Active Profile</span>
+              <span class="toggle-switch"><input v-model="newProfile.active" type="checkbox" /><span class="toggle-slider"></span></span>
+            </label>
+            <label class="toggle-row" style="padding: 4px 0; border: none">
+              <span style="font-size: 12.5px">Update Stock</span>
+              <span class="toggle-switch"><input v-model="newProfile.update_stock" type="checkbox" /><span class="toggle-slider"></span></span>
+            </label>
+            <label class="toggle-row" style="padding: 4px 0; border: none">
+              <span style="font-size: 12.5px">Allow Discount Change</span>
+              <span class="toggle-switch"><input v-model="newProfile.allow_discount_change" type="checkbox" /><span class="toggle-slider"></span></span>
+            </label>
+            <label class="toggle-row" style="padding: 4px 0; border: none">
+              <span style="font-size: 12.5px">Allow Rate Change</span>
+              <span class="toggle-switch"><input v-model="newProfile.allow_rate_change" type="checkbox" /><span class="toggle-slider"></span></span>
+            </label>
+            <label class="toggle-row" style="padding: 4px 0; border: none">
+              <span style="font-size: 12.5px">Validate Stock on Save</span>
+              <span class="toggle-switch"><input v-model="newProfile.validate_stock_on_save" type="checkbox" /><span class="toggle-slider"></span></span>
+            </label>
+            <label class="toggle-row" style="padding: 4px 0; border: none">
+              <span style="font-size: 12.5px">Hide Unavailable Items</span>
+              <span class="toggle-switch"><input v-model="newProfile.hide_unavailable_items" type="checkbox" /><span class="toggle-slider"></span></span>
             </label>
           </div>
         </div>
         <div class="modal-foot">
           <button class="btn btn-secondary" @click="showNewProfileModal = false">Cancel</button>
           <button class="btn btn-primary" @click="saveProfile">
-            <i class="ti ti-check"></i> Create Profile
+            <i class="ti ti-check"></i> {{ editingProfileName ? 'Save Changes' : 'Create Profile' }}
           </button>
         </div>
       </div>
@@ -395,7 +558,7 @@
 
   <!-- POS SETTINGS -->
   <div v-else class="content" style="padding: 20px 24px 36px">
-    <div style="max-width: 820px; display: flex; flex-direction: column; gap: 18px">
+    <div style="display: flex; flex-direction: column; gap: 18px">
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap">
         <div>
           <div style="font-size: 18px; font-weight: 700; letter-spacing: -0.2px">POS Settings</div>
@@ -420,7 +583,7 @@
           <div>
             <label class="form-label">Currency</label>
             <select v-model="state.settings.currency" class="form-control">
-              <option v-for="cur in currencyOptions" :key="cur.symbol" :value="cur.symbol">
+              <option v-for="cur in currencyOptions" :key="cur.code" :value="cur.symbol">
                 {{ cur.label }}
               </option>
             </select>
@@ -428,6 +591,7 @@
           <div>
             <label class="form-label">Tax Template</label>
             <select v-model="state.settings.taxTemplate" class="form-control" @change="syncTaxRate">
+              <option value="">None (No Tax Template)</option>
               <option v-for="tt in taxTemplateOptions" :key="tt" :value="tt">{{ tt }}</option>
             </select>
           </div>
@@ -437,6 +601,10 @@
               <option>Round to nearest ₹1</option>
               <option>No Rounding</option>
             </select>
+          </div>
+          <div>
+            <label class="form-label">Return Days Limit</label>
+            <input v-model.number="state.settings.returnDaysLimit" type="number" min="0" class="form-control" placeholder="30 (0 = unlimited)" />
           </div>
         </div>
       </div>
@@ -500,6 +668,50 @@
               <span class="toggle-slider"></span>
             </label>
           </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Item Discount</div>
+              <div class="toggle-desc">Allow per-item percentage discount in POS cart</div>
+            </div>
+            <label class="toggle-switch">
+              <input v-model="state.settings.itemDiscount" type="checkbox" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Order Discount</div>
+              <div class="toggle-desc">Allow discount on the entire order</div>
+            </div>
+            <label class="toggle-switch">
+              <input v-model="state.settings.orderDiscount" type="checkbox" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Hold Orders</div>
+              <div class="toggle-desc">Park an order and recall it later</div>
+            </div>
+            <label class="toggle-switch">
+              <input v-model="state.settings.holdOrders" type="checkbox" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Credit Payment Mode</div>
+              <div class="toggle-desc">Allow on-account / credit payment option at checkout</div>
+            </div>
+            <label class="toggle-switch">
+              <input v-model="state.settings.creditPayment" type="checkbox" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -528,15 +740,90 @@
       </div>
     </div>
   </div>
+
+  <!-- Bulk Import CSV Modal (Items & Customers) -->
+  <div v-if="bulkImportMode" class="modal-backdrop" @click.self="bulkImportMode = ''">
+    <div class="modal-box" style="max-width: 620px">
+      <div class="modal-head">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <div class="kpi-icon" style="width: 32px; height: 32px; font-size: 16px">
+            <i class="ti ti-upload"></i>
+          </div>
+          <div>
+            <div style="font-weight: 700; font-size: 15px; line-height: 1.2">
+              Bulk Import {{ bulkImportMode === 'items' ? 'Items' : 'Customers' }} (CSV)
+            </div>
+            <div style="font-size: 11.5px; font-weight: 400; color: var(--text-muted)">
+              {{ bulkImportMode === 'items'
+                ? 'Columns: item_code, name, category, price, discount_pct, stock, uom, barcode'
+                : 'Columns: name, phone, group' }}
+            </div>
+          </div>
+        </div>
+        <button class="icon-btn" @click="bulkImportMode = ''"><i class="ti ti-x"></i></button>
+      </div>
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+          <label class="btn btn-secondary btn-sm" style="cursor: pointer">
+            <i class="ti ti-file-spreadsheet"></i> Choose CSV File
+            <input type="file" accept=".csv,text/csv" style="display: none" @change="onBulkCsvSelected" />
+          </label>
+          <button class="btn btn-secondary btn-sm" @click="downloadSampleCsv">
+            <i class="ti ti-download"></i> Download Sample CSV
+          </button>
+          <span v-if="bulkRows.length" class="badge badge-info">{{ bulkRows.length }} rows ready</span>
+        </div>
+
+        <div v-if="bulkRows.length" class="card" style="max-height: 240px; overflow: auto">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th v-for="col in bulkHeaders" :key="col">{{ col }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, idx) in bulkRows.slice(0, 8)" :key="idx">
+                <td v-for="col in bulkHeaders" :key="col">{{ row[col] }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else style="text-align: center; padding: 24px; color: var(--text-muted); border: 1px dashed var(--border); border-radius: var(--radius-md)">
+          Upload a `.csv` file or download the sample template to get started.
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" @click="bulkImportMode = ''">Cancel</button>
+        <button class="btn btn-primary" :disabled="!bulkRows.length || bulkImporting" @click="runBulkImport">
+          <i class="ti ti-check"></i> {{ bulkImporting ? 'Importing…' : `Import ${bulkRows.length || ''} Rows` }}
+        </button>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { usePosStore, THEMES } from '../stores/posStore'
+import PagerBar from './PagerBar.vue'
 
 defineProps({ section: { type: String, required: true } })
 
-const { state, categories, setTheme, toast, createCustomerInErp, createItemInErp, createProfileInErp, toggleProfileInErp, saveSettingsInErp } = usePosStore()
+const {
+  state,
+  categories,
+  setTheme,
+  toast,
+  addToCart,
+  createCustomerInErp,
+  createItemInErp,
+  bulkImportItemsInErp,
+  bulkImportCustomersInErp,
+  createProfileInErp,
+  updateProfileInErp,
+  toggleProfileInErp,
+  saveSettingsInErp,
+} = usePosStore()
 const c = computed(() => state.settings.currency)
 
 const companyOptions = computed(() => {
@@ -545,36 +832,21 @@ const companyOptions = computed(() => {
 })
 
 const currencyOptions = computed(() => {
-  if (state.currencies.length) {
-    const seen = new Set()
-    return state.currencies
-      .map((cu) => ({ symbol: cu.symbol || cu.name, label: `${cu.name} — ${cu.currency_name || cu.name}` }))
-      .filter((cu) => {
-        if (seen.has(cu.symbol)) return false
-        seen.add(cu.symbol)
-        return true
-      })
-  }
-  return [
-    { symbol: '₹', label: 'INR — Indian Rupee' },
-    { symbol: '$', label: 'USD — US Dollar' },
-    { symbol: '€', label: 'EUR — Euro' },
-  ]
+  return state.currencies.map((cu) => ({
+    code: cu.name,
+    symbol: cu.symbol || cu.name,
+    label: `${cu.name}${cu.symbol ? ` (${cu.symbol})` : ''} — ${cu.currency_name || cu.name}`,
+  }))
 })
 
-const taxTemplateOptions = computed(() => {
-  if (state.taxTemplates.length) return state.taxTemplates
-  return ['GST 18% (In-State)', 'GST 12% (Standard)', 'GST 5% (Essential)', 'Zero Rated (0%)']
-})
+const taxTemplateOptions = computed(() => state.taxTemplates)
 
 function syncTaxRate() {
-  const map = {
-    'GST 18% (In-State)': 18,
-    'GST 12% (Standard)': 12,
-    'GST 5% (Essential)': 5,
-    'Zero Rated (0%)': 0,
+  if (!state.settings.taxTemplate) {
+    state.settings.taxRate = 0
+    return
   }
-  state.settings.taxRate = map[state.settings.taxTemplate] ?? 18
+  state.settings.taxRate = state.taxTemplateRates[state.settings.taxTemplate] ?? 0
 }
 
 function syncRounding() {
@@ -646,8 +918,33 @@ const filteredItems = computed(() => {
   )
 })
 
+const custPage = ref(1)
+const itemPage = ref(1)
+const selItem = ref(null)
+function addItemToPos(item) {
+  addToCart(item)
+  selItem.value = null
+  state.activePage = 'pos'
+  toast(`Added ${item.name} to cart`, 'ok')
+}
+const pagedCustomers = computed(() => {
+  const start = (custPage.value - 1) * 12
+  return filteredCustomers.value.slice(start, start + 12)
+})
+const pagedItems = computed(() => {
+  const start = (itemPage.value - 1) * 12
+  return filteredItems.value.slice(start, start + 12)
+})
+watch(() => state.searchQuery, () => {
+  custPage.value = 1
+  itemPage.value = 1
+})
+watch(invCat, () => {
+  itemPage.value = 1
+})
+
 const showNewItemModal = ref(false)
-const newItem = reactive({ name: '', item_code: '', cat: 'Snacks', price: 50, stock: 25, reorder: 10, image: '' })
+const newItem = reactive({ name: '', item_code: '', cat: 'Snacks', price: 50, discountPct: 0, stock: 25, reorder: 10, image: '' })
 
 function onItemImageChange(e) {
   const file = e.target.files?.[0]
@@ -660,23 +957,72 @@ function onItemImageChange(e) {
 }
 
 const showNewProfileModal = ref(false)
+const editingProfileName = ref('')
+const editingProfileOwner = ref('')
 const newProfile = reactive({
   name: '',
-  warehouse: 'Stores - SR',
+  warehouse: '',
   priceList: 'Standard Selling',
   currency: 'INR',
   payments: 'Cash, Card, UPI',
+  customer: '',
+  taxes_and_charges: '',
+  write_off_limit: 0,
+  users: [],
   active: true,
+  update_stock: true,
+  allow_discount_change: true,
+  allow_rate_change: false,
+  validate_stock_on_save: false,
+  hide_unavailable_items: false,
 })
 
 function openNewProfile() {
+  editingProfileName.value = ''
+  editingProfileOwner.value = ''
   newProfile.name = ''
-  newProfile.warehouse = 'Stores - SR'
-  newProfile.priceList = 'Standard Selling'
+  newProfile.warehouse = state.warehouses[0] || ''
+  newProfile.priceList = state.priceLists[0] || 'Standard Selling'
   newProfile.currency = 'INR'
   newProfile.payments = 'Cash, Card, UPI'
+  newProfile.customer = ''
+  newProfile.taxes_and_charges = state.settings.taxTemplate || ''
+  newProfile.write_off_limit = 0
+  newProfile.users = []
   newProfile.active = true
+  newProfile.update_stock = true
+  newProfile.allow_discount_change = Boolean(state.settings.orderDiscount || state.settings.itemDiscount)
+  newProfile.allow_rate_change = false
+  newProfile.validate_stock_on_save = Boolean(state.settings.validateStock)
+  newProfile.hide_unavailable_items = false
   showNewProfileModal.value = true
+}
+
+function openEditProfile(pr) {
+  editingProfileName.value = pr.name
+  editingProfileOwner.value = pr.owner_name || pr.owner || ''
+  newProfile.name = pr.name
+  newProfile.warehouse = pr.warehouse && pr.warehouse !== '—' ? pr.warehouse : (state.warehouses[0] || '')
+  newProfile.priceList = pr.priceList || state.priceLists[0] || 'Standard Selling'
+  newProfile.currency = pr.currency || 'INR'
+  newProfile.payments = pr.payments || 'Cash'
+  newProfile.customer = pr.customer || ''
+  newProfile.taxes_and_charges = pr.taxes_and_charges || ''
+  newProfile.write_off_limit = Number(pr.write_off_limit || 0)
+  newProfile.users = Array.isArray(pr.users) ? [...pr.users] : []
+  newProfile.active = Boolean(pr.active)
+  newProfile.update_stock = pr.update_stock !== undefined ? Boolean(pr.update_stock) : true
+  newProfile.allow_discount_change = Boolean(pr.allow_discount_change)
+  newProfile.allow_rate_change = Boolean(pr.allow_rate_change)
+  newProfile.validate_stock_on_save = Boolean(pr.validate_stock_on_save)
+  newProfile.hide_unavailable_items = Boolean(pr.hide_unavailable_items)
+  showNewProfileModal.value = true
+}
+
+function toggleProfileUser(userId) {
+  const idx = newProfile.users.indexOf(userId)
+  if (idx === -1) newProfile.users.push(userId)
+  else newProfile.users.splice(idx, 1)
 }
 
 async function saveProfile() {
@@ -684,20 +1030,38 @@ async function saveProfile() {
     toast('Profile name is required', 'warn')
     return
   }
+  const payload = {
+    name: newProfile.name.trim(),
+    warehouse: newProfile.warehouse,
+    price_list: newProfile.priceList,
+    currency: newProfile.currency,
+    payments: newProfile.payments,
+    customer: newProfile.customer,
+    taxes_and_charges: newProfile.taxes_and_charges,
+    write_off_limit: Number(newProfile.write_off_limit || 0),
+    users: [...newProfile.users],
+    active: newProfile.active ? 1 : 0,
+    update_stock: newProfile.update_stock ? 1 : 0,
+    allow_discount_change: newProfile.allow_discount_change ? 1 : 0,
+    allow_rate_change: newProfile.allow_rate_change ? 1 : 0,
+    validate_stock_on_save: newProfile.validate_stock_on_save ? 1 : 0,
+    hide_unavailable_items: newProfile.hide_unavailable_items ? 1 : 0,
+  }
   try {
-    const created = await createProfileInErp({
-      name: newProfile.name.trim(),
-      warehouse: newProfile.warehouse,
-      price_list: newProfile.priceList,
-      currency: newProfile.currency,
-      payments: newProfile.payments,
-      active: newProfile.active ? 1 : 0,
-    })
-    state.profiles.unshift(created)
-    showNewProfileModal.value = false
-    toast(`POS Profile "${newProfile.name.trim()}" created in ERPNext`, 'ok')
+    if (editingProfileName.value) {
+      const updated = await updateProfileInErp(payload)
+      const idx = state.profiles.findIndex((p) => p.name === editingProfileName.value)
+      if (idx !== -1) state.profiles[idx] = updated
+      showNewProfileModal.value = false
+      toast(`POS Profile "${payload.name}" synced to ERPNext`, 'ok')
+    } else {
+      const created = await createProfileInErp(payload)
+      state.profiles.unshift(created)
+      showNewProfileModal.value = false
+      toast(`POS Profile "${payload.name}" created in ERPNext`, 'ok')
+    }
   } catch (e) {
-    toast(`Failed to create POS Profile: ${e.message}`, 'err')
+    toast(`Failed to save POS Profile: ${e.message}`, 'err')
   }
 }
 
@@ -723,6 +1087,7 @@ async function saveItem() {
       item_code: newItem.item_code,
       cat: newItem.cat,
       price: newItem.price,
+      discount_pct: newItem.discountPct,
       stock: newItem.stock,
       image: newItem.image,
     })
@@ -732,17 +1097,95 @@ async function saveItem() {
       name: created?.name || newItem.name.trim(),
       cat: created?.cat || newItem.cat || 'General',
       price: Number(newItem.price) || 0,
+      discountPct: Number(created?.discountPct ?? newItem.discountPct) || 0,
       stock: Number(newItem.stock) || 0,
       reorder: Number(newItem.reorder) || 10,
       image: created?.image || newItem.image || '',
     })
     newItem.name = ''
     newItem.item_code = ''
+    newItem.discountPct = 0
     newItem.image = ''
     showNewItemModal.value = false
     toast('Item saved to ERPNext', 'ok')
   } catch (e) {
     toast(`Failed to save item: ${e.message}`, 'err')
+  }
+}
+
+const bulkImportMode = ref('')
+const bulkRows = ref([])
+const bulkHeaders = ref([])
+const bulkImporting = ref(false)
+
+function openBulkImport(mode) {
+  bulkImportMode.value = mode
+  bulkRows.value = []
+  bulkHeaders.value = []
+}
+
+function downloadSampleCsv() {
+  const content =
+    bulkImportMode.value === 'items'
+      ? 'item_code,name,category,price,discount_pct,stock,uom,barcode\nSNK-101,Salted Peanuts,Snacks,35,5,40,Nos,89012345001\nBEV-101,Mango Smoothie,Beverages,90,0,25,Nos,89012345002\n'
+      : 'name,phone,group\nKarthik Rao,9876543210,Retail\nNeha Verma,9811122233,VIP\n'
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([content], { type: 'text/csv' }))
+  a.download = bulkImportMode.value === 'items' ? 'velopos-items-sample.csv' : 'velopos-customers-sample.csv'
+  a.click()
+}
+
+function onBulkCsvSelected(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    const lines = String(reader.result || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    if (lines.length < 2) {
+      toast('CSV must have a header row and at least 1 data row', 'warn')
+      return
+    }
+    const headers = lines[0].split(',').map((h) => h.trim())
+    const parsed = lines.slice(1).map((line) => {
+      const vals = line.split(',').map((v) => v.trim())
+      const obj = {}
+      headers.forEach((h, idx) => {
+        obj[h] = vals[idx] ?? ''
+      })
+      return obj
+    })
+    bulkHeaders.value = headers
+    bulkRows.value = parsed
+  }
+  reader.readAsText(file)
+}
+
+async function runBulkImport() {
+  if (!bulkRows.value.length) return
+  bulkImporting.value = true
+  try {
+    if (bulkImportMode.value === 'items') {
+      const res = await bulkImportItemsInErp(bulkRows.value)
+      for (const it of res?.items || []) {
+        state.products.unshift({ id: Date.now() + Math.random(), ...it })
+      }
+      toast(`Imported ${res?.created || 0} items (${res?.skipped || 0} skipped)`, 'ok')
+    } else {
+      const res = await bulkImportCustomersInErp(bulkRows.value)
+      for (const cu of res?.customers || []) {
+        state.customers.unshift(cu)
+      }
+      toast(`Imported ${res?.created || 0} customers (${res?.skipped || 0} skipped)`, 'ok')
+    }
+    bulkImportMode.value = ''
+    bulkRows.value = []
+  } catch (e) {
+    toast(`Bulk import failed: ${e.message}`, 'err')
+  } finally {
+    bulkImporting.value = false
   }
 }
 </script>

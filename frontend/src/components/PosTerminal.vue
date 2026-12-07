@@ -30,6 +30,26 @@
         </div>
       </div>
 
+      <div v-if="state.settings.barcodeScanner" style="display: flex; gap: 8px; align-items: center">
+        <div class="search-wrap" style="max-width: none; flex: 1">
+          <i class="ti ti-barcode search-icon"></i>
+          <input
+            ref="barcodeInputEl"
+            v-model="barcodeInput"
+            class="search-input"
+            type="text"
+            placeholder="Scan barcode, serial no, batch, or item code and press Enter…"
+            @keyup.enter="handleBarcodeScan"
+          />
+        </div>
+        <button class="btn btn-secondary btn-sm" title="Scan with camera" @click="openCameraScanner">
+          <i class="ti ti-scan"></i> Scan
+        </button>
+        <button class="btn btn-primary btn-sm" @click="handleBarcodeScan">
+          <i class="ti ti-plus"></i> Add
+        </button>
+      </div>
+
       <div class="cat-bar">
         <button
           v-for="cat in categories"
@@ -44,7 +64,7 @@
 
       <div class="product-grid">
         <div
-          v-for="p in filteredProducts"
+          v-for="p in pagedProducts"
           :key="p.id"
           class="prod-card"
           :class="{
@@ -62,13 +82,24 @@
           <div class="prod-name">{{ p.name }}</div>
           <div class="prod-sku">{{ p.item_code }}</div>
           <div class="prod-foot">
-            <span class="prod-price">{{ c }}{{ p.price }}</span>
+            <span class="prod-price" style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap">
+              <template v-if="p.discountPct">
+                <span>{{ c }}{{ (p.price * (1 - p.discountPct / 100)).toFixed(2).replace(/\.00$/, '') }}</span>
+                <span style="text-decoration: line-through; color: var(--text-muted); font-size: 11px; font-weight: 500">
+                  {{ c }}{{ p.price }}
+                </span>
+                <span class="badge badge-ok" style="padding: 1px 5px; font-size: 10px">-{{ p.discountPct }}%</span>
+              </template>
+              <template v-else>{{ c }}{{ p.price }}</template>
+            </span>
             <span class="prod-stock" :class="{ low: p.stock <= p.reorder }">
               {{ p.stock }} left
             </span>
           </div>
         </div>
       </div>
+
+      <PagerBar v-model="prodPage" :total="filteredProducts.length" :page-size="12" />
     </div>
 
     <!-- Right: Docked Cart Panel -->
@@ -80,7 +111,12 @@
           <span class="badge badge-info">{{ cartCount }}</span>
         </div>
         <div style="display: flex; gap: 6px">
-          <button class="btn btn-secondary btn-sm" title="Apply Discount" @click="showDiscountModal = true">
+          <button
+            v-if="state.permissions.can_discount && state.settings.orderDiscount"
+            class="btn btn-secondary btn-sm"
+            title="Apply Discount"
+            @click="showDiscountModal = true"
+          >
             <i class="ti ti-discount-2"></i>
             {{ state.discountPct ? state.discountPct + '%' : 'Disc' }}
           </button>
@@ -105,6 +141,14 @@
         </div>
         <i class="ti ti-chevron-right" style="color: var(--text-muted)"></i>
       </div>
+      <button
+        type="button"
+        class="btn btn-secondary btn-sm"
+        style="margin: 8px 12px 0; width: calc(100% - 24px); justify-content: center"
+        @click="state.loyaltyAutoScan = true; state.loyaltyModalOpen = true"
+      >
+        <i class="ti ti-scan"></i> Scan Loyalty Card
+      </button>
 
       <div v-if="!state.cart.length" class="cart-empty">
         <i class="ti ti-shopping-cart-off" style="font-size: 36px; opacity: 0.45"></i>
@@ -113,25 +157,54 @@
       </div>
 
       <div v-else class="cart-items">
-        <div v-for="item in state.cart" :key="item.id" class="cart-item">
-          <div class="prod-emoji" style="width: 34px; height: 34px; font-size: 16px">
-            <img v-if="item.image" :src="item.image" :alt="item.name" />
-            <span v-else-if="item.emoji">{{ item.emoji }}</span>
-            <i v-else class="ti ti-package"></i>
-          </div>
-          <div style="flex: 1; min-width: 0">
-            <div style="font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">
-              {{ item.name }}
+        <div
+          v-for="item in state.cart"
+          :key="item.id"
+          class="cart-item"
+          style="flex-direction: column; align-items: stretch; gap: 6px"
+        >
+          <div style="display: flex; align-items: center; gap: 10px; min-width: 0">
+            <div class="prod-emoji" style="width: 34px; height: 34px; font-size: 16px; flex-shrink: 0; cursor: pointer" @click="openItemEditor(item)">
+              <img v-if="item.image" :src="item.image" :alt="item.name" />
+              <span v-else-if="item.emoji">{{ item.emoji }}</span>
+              <i v-else class="ti ti-package"></i>
             </div>
-            <div style="font-size: 11px; color: var(--text-muted)">{{ c }}{{ item.price }} each</div>
+            <div style="flex: 1; min-width: 0; cursor: pointer" title="Click to edit rate, discount, UOM or batch" @click="openItemEditor(item)">
+              <div style="font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">
+                {{ item.name }}
+              </div>
+              <div style="font-size: 11px; color: var(--text-muted)">{{ item.uom || 'Nos' }}</div>
+            </div>
+            <div style="font-family: var(--font-mono); font-weight: 700; font-size: 13.5px; flex-shrink: 0">
+              {{ c }}{{ (item.price * (1 - (item.discountPct || 0) / 100) * item.qty).toFixed(2).replace(/\.00$/, '') }}
+            </div>
           </div>
-          <div class="qty-ctl">
-            <button class="qty-btn" @click="changeQty(item.id, -1)">−</button>
-            <span class="qty-num">{{ item.qty }}</span>
-            <button class="qty-btn" @click="changeQty(item.id, 1)">+</button>
-          </div>
-          <div style="min-width: 58px; text-align: right; font-family: var(--font-mono); font-weight: 600; font-size: 13px">
-            {{ c }}{{ (item.price * item.qty).toFixed(0) }}
+
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 44px">
+            <div style="font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 5px; flex-wrap: wrap">
+              <template v-if="item.discountPct">
+                <span style="color: var(--text-primary); font-weight: 600">{{ c }}{{ (item.price * (1 - item.discountPct / 100)).toFixed(2).replace(/\.00$/, '') }}</span>
+                <span style="text-decoration: line-through">{{ c }}{{ item.price }}</span>
+                <span class="badge badge-ok" style="padding: 1px 5px; font-size: 10px">-{{ item.discountPct }}%</span>
+              </template>
+              <span v-else>{{ c }}{{ item.price }} each</span>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0">
+              <div class="qty-ctl">
+                <button class="qty-btn" @click="changeQty(item.id, -1)">−</button>
+                <span class="qty-num">{{ item.qty }}</span>
+                <button class="qty-btn" @click="changeQty(item.id, 1)">+</button>
+              </div>
+              <button
+                class="icon-btn"
+                style="width: 26px; height: 26px; font-size: 13px"
+                title="Edit item / Add discount"
+                @click="openItemEditor(item)"
+              >
+                <i class="ti ti-discount-2"></i>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -155,7 +228,12 @@
         </div>
 
         <div class="cart-actions">
-          <button class="btn btn-secondary" :disabled="!state.cart.length" @click="holdCurrentOrder">
+          <button
+            v-if="state.settings.holdOrders"
+            class="btn btn-secondary"
+            :disabled="!state.cart.length"
+            @click="holdCurrentOrder"
+          >
             <i class="ti ti-player-pause"></i> Hold
           </button>
           <button
@@ -277,9 +355,9 @@
       </div>
     </div>
 
-    <!-- Payment Modal -->
+    <!-- Payment Modal (Split / Multi-Mode + Draft) -->
     <div v-if="showPayModal" class="modal-backdrop" @click.self="showPayModal = false">
-      <div class="modal-box" style="max-width: 460px">
+      <div class="modal-box" style="max-width: 480px">
         <div class="modal-head">
           <div style="display: flex; align-items: center; gap: 10px">
             <div class="kpi-icon" style="width: 32px; height: 32px; font-size: 16px; background: var(--success-soft); color: var(--success)">
@@ -288,58 +366,188 @@
             <div>
               <div style="font-weight: 700; font-size: 15px; line-height: 1.2">Complete Payment</div>
               <div style="font-size: 11.5px; font-weight: 400; color: var(--text-muted)">
-                Select payment method and confirm billing
+                Single or split payment across modes
               </div>
             </div>
           </div>
           <button class="icon-btn" @click="showPayModal = false"><i class="ti ti-x"></i></button>
         </div>
-        <div class="modal-body" style="display: flex; flex-direction: column; gap: 14px">
-          <div style="text-align: center; padding: 12px; background: var(--bg-elevated); border-radius: var(--radius-md)">
-            <div style="font-size: 11.5px; color: var(--text-muted); text-transform: uppercase">Amount Due</div>
-            <div style="font-size: 28px; font-weight: 700; font-family: var(--font-mono); color: var(--accent)">
-              {{ c }}{{ cartTotal.toFixed(2) }}
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+            <div style="text-align: center; padding: 10px; background: var(--bg-elevated); border-radius: var(--radius-md)">
+              <div style="font-size: 11px; color: var(--text-muted); text-transform: uppercase">Amount Due</div>
+              <div style="font-size: 22px; font-weight: 700; font-family: var(--font-mono); color: var(--accent)">
+                {{ c }}{{ payableTotal.toFixed(2) }}
+              </div>
             </div>
-          </div>
-
-          <div>
-            <label class="form-label">Payment Method</label>
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
-              <button
-                v-for="m in ['Cash', 'Card', 'UPI']"
-                :key="m"
-                class="btn"
-                :class="payMethod === m ? 'btn-primary' : 'btn-secondary'"
-                @click="payMethod = m"
+            <div style="text-align: center; padding: 10px; background: var(--bg-elevated); border-radius: var(--radius-md)">
+              <div style="font-size: 11px; color: var(--text-muted); text-transform: uppercase">
+                {{ splitChangeDue > 0 ? 'Change Due' : 'Remaining' }}
+              </div>
+              <div
+                style="font-size: 22px; font-weight: 700; font-family: var(--font-mono)"
+                :style="{ color: splitChangeDue > 0 ? 'var(--success)' : splitRemaining > 0 ? 'var(--warning)' : 'var(--success)' }"
               >
-                <i :class="m === 'Cash' ? 'ti ti-cash' : m === 'Card' ? 'ti ti-credit-card' : 'ti ti-qrcode'"></i>
-                {{ m }}
-              </button>
+                {{ c }}{{ (splitChangeDue > 0 ? splitChangeDue : splitRemaining).toFixed(2) }}
+              </div>
             </div>
           </div>
 
-          <div v-if="payMethod === 'Cash'">
-            <label class="form-label">Cash Tendered</label>
-            <input v-model.number="tendered" type="number" class="form-control" />
-            <div style="display: flex; gap: 6px; margin-top: 8px">
-              <button class="btn btn-secondary btn-sm" @click="tendered = cartTotal">Exact</button>
-              <button v-for="amt in [100, 500, 1000, 2000]" :key="amt" class="btn btn-secondary btn-sm" @click="tendered = amt">
-                {{ c }}{{ amt }}
-              </button>
+          <div
+            v-if="state.settings.loyaltyProgram && (state.selectedCustomer?.loyalty || 0) > 0"
+            class="dp-card"
+            style="margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap"
+          >
+            <div>
+              <div style="font-size: 12.5px; font-weight: 600">
+                <i class="ti ti-gift" style="color: var(--accent)"></i> Redeem Loyalty Points
+              </div>
+              <div style="font-size: 11px; color: var(--text-muted)">
+                Available: {{ state.selectedCustomer.loyalty }} pts ({{ c }}{{ state.selectedCustomer.loyalty }})
+              </div>
             </div>
-            <div style="margin-top: 10px; display: flex; justify-content: space-between; font-size: 14px; font-weight: 600">
-              <span>Change Due</span>
-              <span style="font-family: var(--font-mono); color: var(--success)">
-                {{ c }}{{ Math.max(0, tendered - cartTotal).toFixed(2) }}
-              </span>
+            <div style="display: flex; align-items: center; gap: 6px">
+              <input
+                v-model.number="loyaltyPtsToRedeem"
+                type="number"
+                min="0"
+                :max="maxRedeemablePts"
+                class="form-control"
+                style="width: 84px"
+                @input="onLoyaltyChange"
+              />
+              <button class="btn btn-secondary btn-sm" @click="applyMaxLoyalty">Max</button>
             </div>
+          </div>
+
+          <div v-for="m in paymentModes" :key="m" style="display: flex; align-items: center; gap: 8px">
+            <button
+              class="btn btn-sm"
+              style="width: 92px; justify-content: flex-start"
+              :class="payAmounts[m] > 0 ? 'btn-primary' : 'btn-secondary'"
+              @click="setSinglePayment(m)"
+            >
+              <i :class="m === 'Cash' ? 'ti ti-cash' : m === 'Card' ? 'ti ti-credit-card' : m === 'Credit' ? 'ti ti-file-invoice' : 'ti ti-qrcode'"></i>
+              {{ m }}
+            </button>
+            <input v-model.number="payAmounts[m]" type="number" min="0" step="any" class="form-control" style="flex: 1" />
+            <button class="btn btn-secondary btn-sm" title="Fill remaining balance" @click="fillRemaining(m)">Fill</button>
+          </div>
+
+          <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <button v-for="amt in [100, 500, 1000, 2000]" :key="amt" class="btn btn-secondary btn-sm" @click="payAmounts.Cash = amt">
+              Cash {{ c }}{{ amt }}
+            </button>
           </div>
         </div>
-        <div class="modal-foot">
-          <button class="btn btn-secondary" @click="showPayModal = false">Cancel</button>
-          <button class="btn btn-success" @click="confirmPayment">
-            <i class="ti ti-check"></i> Confirm & Print
+        <div class="modal-foot" style="justify-content: space-between">
+          <button class="btn btn-secondary" @click="saveDraftOrder">
+            <i class="ti ti-file-text"></i> Save Draft
           </button>
+          <div style="display: flex; gap: 8px">
+            <button class="btn btn-secondary" @click="showPayModal = false">Cancel</button>
+            <button class="btn btn-success" :disabled="totalPaid <= 0 && payableTotal > 0" @click="confirmPayment">
+              <i class="ti ti-check"></i> {{ state.settings.autoPrint ? 'Confirm & Print' : 'Confirm Payment' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <PagerBar v-model="prodPage" :total="filteredProducts.length" :page-size="12" />
+    </div>
+
+    <!-- Cart Item Editor + Numpad Modal -->
+    <div v-if="editingItem" class="modal-backdrop" @click.self="editingItem = null">
+      <div class="modal-box" style="max-width: 420px">
+        <div class="modal-head">
+          <div>
+            <div style="font-weight: 700; font-size: 15px">{{ editingItem.name }}</div>
+            <div style="font-size: 11.5px; color: var(--text-muted)">{{ editingItem.item_code }}</div>
+          </div>
+          <button class="icon-btn" @click="editingItem = null"><i class="ti ti-x"></i></button>
+        </div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+            <div>
+              <label class="form-label">Quantity</label>
+              <input v-model.number="itemForm.qty" type="number" min="1" class="form-control" />
+            </div>
+            <div>
+              <label class="form-label">Unit Rate ({{ c }})</label>
+              <input v-model.number="itemForm.price" type="number" min="0" step="any" class="form-control" :disabled="!state.permissions.can_edit_rate" />
+            </div>
+            <div>
+              <label class="form-label">Item Discount (%)</label>
+              <input
+                v-model.number="itemForm.discountPct"
+                type="number"
+                min="0"
+                max="100"
+                class="form-control"
+                :disabled="!state.permissions.can_discount || !state.settings.itemDiscount"
+              />
+            </div>
+            <div>
+              <label class="form-label">UOM</label>
+              <select v-model="itemForm.uom" class="form-control">
+                <option v-for="u in uomOptions" :key="u" :value="u">{{ u }}</option>
+              </select>
+            </div>
+          </div>
+
+          <div v-if="editingItem.has_batch_no || editingItem.has_serial_no || itemForm.batch_no || itemForm.serial_no" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+            <div>
+              <label class="form-label">Batch No</label>
+              <input v-model="itemForm.batch_no" type="text" class="form-control" placeholder="Optional" />
+            </div>
+            <div>
+              <label class="form-label">Serial No</label>
+              <input v-model="itemForm.serial_no" type="text" class="form-control" placeholder="Optional" />
+            </div>
+          </div>
+
+          <!-- Quick Qty Numpad -->
+          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px">
+            <button v-for="n in [1, 2, 3, 5, 10, 12, 20, 50]" :key="n" class="btn btn-secondary btn-sm" @click="itemForm.qty = n">
+              ×{{ n }}
+            </button>
+          </div>
+        </div>
+        <div class="modal-foot" style="justify-content: space-between">
+          <button class="btn btn-danger btn-sm" @click="deleteEditingItem">
+            <i class="ti ti-trash"></i> Remove
+          </button>
+          <div style="display: flex; gap: 8px">
+            <button class="btn btn-secondary" @click="editingItem = null">Cancel</button>
+            <button class="btn btn-primary" @click="saveItemEdit">
+              <i class="ti ti-check"></i> Update Item
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <PagerBar v-model="prodPage" :total="filteredProducts.length" :page-size="12" />
+    </div>
+    <!-- Camera Barcode Scanner Modal -->
+    <div v-if="showCameraModal" class="modal-backdrop" @click.self="closeCameraScanner">
+      <div class="modal-box" style="max-width: 420px">
+        <div class="modal-head">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <div class="kpi-icon" style="width: 32px; height: 32px; font-size: 16px">
+              <i class="ti ti-scan"></i>
+            </div>
+            <div>
+              <div style="font-weight: 700; font-size: 15px; line-height: 1.2">Camera Barcode Scanner</div>
+              <div style="font-size: 11.5px; color: var(--text-muted)">Point camera at a product barcode</div>
+            </div>
+          </div>
+          <button class="icon-btn" @click="closeCameraScanner"><i class="ti ti-x"></i></button>
+        </div>
+        <div class="modal-body">
+          <video ref="cameraVideoEl" autoplay playsinline muted style="width: 100%; border-radius: var(--radius-md); background: #000; max-height: 280px; object-fit: cover"></video>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" @click="closeCameraScanner">Close</button>
         </div>
       </div>
     </div>
@@ -347,8 +555,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePosStore } from '../stores/posStore'
+import { printReceipt } from '../utils/receiptPrinter'
+import PagerBar from './PagerBar.vue'
 
 defineProps({ mobileCartOpen: Boolean })
 
@@ -364,16 +574,20 @@ const {
   paidTxCount,
   lowStockCount,
   addToCart,
+  updateCartItem,
+  removeFromCart,
   changeQty,
   clearCart,
   holdCurrentOrder,
   completeCheckout,
+  lookupBarcodeInErp,
   createCustomerInErp,
   toast,
 } = usePosStore()
 
 const c = computed(() => state.settings.currency)
 
+const prodPage = ref(1)
 const filteredProducts = computed(() => {
   const q = state.searchQuery.trim().toLowerCase()
   return state.products.filter(
@@ -381,6 +595,16 @@ const filteredProducts = computed(() => {
       (state.selectedCategory === 'All' || p.cat === state.selectedCategory) &&
       (!q || p.name.toLowerCase().includes(q) || p.item_code.toLowerCase().includes(q))
   )
+})
+const pagedProducts = computed(() => {
+  const start = (prodPage.value - 1) * 12
+  return filteredProducts.value.slice(start, start + 12)
+})
+watch(() => filteredProducts.value.length, () => {
+  if (prodPage.value > Math.max(1, Math.ceil(filteredProducts.value.length / 12))) prodPage.value = 1
+})
+watch([() => state.selectedCategory, () => state.searchQuery], () => {
+  prodPage.value = 1
 })
 
 function cartQty(id) {
@@ -446,17 +670,214 @@ function applyDiscount() {
   toast(`Discount set to ${state.discountPct}%`)
 }
 
+const barcodeInput = ref('')
+const barcodeInputEl = ref(null)
+async function handleBarcodeScan() {
+  const code = barcodeInput.value.trim()
+  if (!code) {
+    barcodeInputEl.value?.focus()
+    toast('Scan or enter a barcode / item code first', 'info')
+    return
+  }
+  const lower = code.toLowerCase()
+  const local = state.products.find(
+    (p) =>
+      p.item_code?.toLowerCase() === lower ||
+      p.name?.toLowerCase() === lower ||
+      (Array.isArray(p.barcodes) && p.barcodes.some((b) => b.toLowerCase() === lower))
+  )
+  if (local) {
+    addToCart(local)
+    barcodeInput.value = ''
+    barcodeInputEl.value?.focus()
+    toast(`Added ${local.name}`, 'ok')
+    return
+  }
+  try {
+    const res = await lookupBarcodeInErp(code)
+    if (res?.item_code) {
+      const prod = state.products.find((p) => p.item_code === res.item_code)
+      if (prod) {
+        addToCart(prod, { batch_no: res.batch_no || '', serial_no: res.serial_no || '' })
+        barcodeInput.value = ''
+        barcodeInputEl.value?.focus()
+        toast(`Scanned ${prod.name}`, 'ok')
+        return
+      }
+    }
+    toast(`No item found for "${code}"`, 'warn')
+  } catch (e) {
+    toast(`Barcode lookup failed: ${e.message}`, 'err')
+  }
+}
+
+const showCameraModal = ref(false)
+const cameraVideoEl = ref(null)
+let cameraStream = null
+let scanTimer = null
+
+async function openCameraScanner() {
+  if (!('BarcodeDetector' in window)) {
+    toast('Camera BarcodeDetector is not supported in this browser — use a USB scanner or type the code', 'warn')
+    return
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast('Camera access requires HTTPS or localhost', 'warn')
+    return
+  }
+  showCameraModal.value = true
+  await nextTick()
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+    if (cameraVideoEl.value) {
+      cameraVideoEl.value.srcObject = cameraStream
+    }
+    const detector = new window.BarcodeDetector()
+    scanTimer = setInterval(async () => {
+      if (!cameraVideoEl.value || cameraVideoEl.value.readyState < 2) return
+      try {
+        const codes = await detector.detect(cameraVideoEl.value)
+        if (codes.length && codes[0].rawValue) {
+          barcodeInput.value = codes[0].rawValue
+          closeCameraScanner()
+          await handleBarcodeScan()
+        }
+      } catch {
+        // ignore transient frame decode errors
+      }
+    }, 300)
+  } catch (e) {
+    closeCameraScanner()
+    toast(`Camera error: ${e.message}`, 'err')
+  }
+}
+
+function closeCameraScanner() {
+  if (scanTimer) {
+    clearInterval(scanTimer)
+    scanTimer = null
+  }
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((t) => t.stop())
+    cameraStream = null
+  }
+  showCameraModal.value = false
+}
+
+onBeforeUnmount(closeCameraScanner)
+
+const editingItem = ref(null)
+const itemForm = reactive({ qty: 1, price: 0, discountPct: 0, uom: 'Nos', batch_no: '', serial_no: '' })
+const uomOptions = computed(() => {
+  const list = state.uoms?.length ? [...state.uoms] : ['Nos']
+  if (itemForm.uom && !list.includes(itemForm.uom)) list.unshift(itemForm.uom)
+  return list
+})
+function openItemEditor(item) {
+  editingItem.value = item
+  itemForm.qty = item.qty
+  itemForm.price = item.price
+  itemForm.discountPct = item.discountPct || 0
+  itemForm.uom = item.uom || 'Nos'
+  itemForm.batch_no = item.batch_no || ''
+  itemForm.serial_no = item.serial_no || ''
+}
+function saveItemEdit() {
+  if (!editingItem.value) return
+  updateCartItem(editingItem.value.id, { ...itemForm })
+  editingItem.value = null
+}
+function deleteEditingItem() {
+  if (!editingItem.value) return
+  removeFromCart(editingItem.value.id)
+  editingItem.value = null
+}
+
 const showPayModal = ref(false)
-const payMethod = ref('Cash')
-const tendered = ref(0)
+const loyaltyPtsToRedeem = ref(0)
+const maxRedeemablePts = computed(() =>
+  Math.min(state.selectedCustomer?.loyalty || 0, Math.floor(cartTotal.value))
+)
+const redeemedPts = computed(() =>
+  Math.max(0, Math.min(maxRedeemablePts.value, Math.floor(Number(loyaltyPtsToRedeem.value) || 0)))
+)
+const payableTotal = computed(() => Math.max(0, cartTotal.value - redeemedPts.value))
+
+const paymentModes = computed(() =>
+  state.settings.creditPayment ? ['Cash', 'Card', 'UPI', 'Credit'] : ['Cash', 'Card', 'UPI']
+)
+const payAmounts = reactive({ Cash: 0, Card: 0, UPI: 0, Credit: 0 })
+const totalPaid = computed(
+  () =>
+    (Number(payAmounts.Cash) || 0) +
+    (Number(payAmounts.Card) || 0) +
+    (Number(payAmounts.UPI) || 0) +
+    (Number(payAmounts.Credit) || 0)
+)
+const splitRemaining = computed(() => Math.max(0, payableTotal.value - totalPaid.value))
+const splitChangeDue = computed(() => Math.max(0, totalPaid.value - payableTotal.value))
 
 function openPaymentModal() {
-  tendered.value = cartTotal.value
+  loyaltyPtsToRedeem.value = 0
+  payAmounts.Cash = cartTotal.value
+  payAmounts.Card = 0
+  payAmounts.UPI = 0
+  payAmounts.Credit = 0
   showPayModal.value = true
 }
 
+function onLoyaltyChange() {
+  if (loyaltyPtsToRedeem.value > maxRedeemablePts.value) loyaltyPtsToRedeem.value = maxRedeemablePts.value
+  if (loyaltyPtsToRedeem.value < 0) loyaltyPtsToRedeem.value = 0
+  setSinglePayment('Cash')
+}
+
+function applyMaxLoyalty() {
+  loyaltyPtsToRedeem.value = maxRedeemablePts.value
+  setSinglePayment('Cash')
+}
+
+function setSinglePayment(mode) {
+  payAmounts.Cash = 0
+  payAmounts.Card = 0
+  payAmounts.UPI = 0
+  payAmounts.Credit = 0
+  payAmounts[mode] = payableTotal.value
+}
+
+function fillRemaining(mode) {
+  const other = totalPaid.value - (Number(payAmounts[mode]) || 0)
+  payAmounts[mode] = Math.max(0, Number((payableTotal.value - other).toFixed(2)))
+}
+
+function buildPaymentsPayload() {
+  const list = []
+  for (const mode of paymentModes.value) {
+    const amt = Number(payAmounts[mode]) || 0
+    if (amt > 0) list.push({ mode_of_payment: mode, amount: amt })
+  }
+  return list
+}
+
 async function confirmPayment() {
-  await completeCheckout(payMethod.value)
+  const created = await completeCheckout({
+    payments: buildPaymentsPayload(),
+    loyaltyPoints: redeemedPts.value,
+    loyaltyAmount: redeemedPts.value,
+  })
+  showPayModal.value = false
+  if (created && state.settings.autoPrint) {
+    printReceipt(created, state.settings, state.cashier.name)
+  }
+}
+
+async function saveDraftOrder() {
+  await completeCheckout({
+    payments: buildPaymentsPayload(),
+    loyaltyPoints: redeemedPts.value,
+    loyaltyAmount: redeemedPts.value,
+    saveAsDraft: true,
+  })
   showPayModal.value = false
 }
 </script>

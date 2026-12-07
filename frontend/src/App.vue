@@ -32,7 +32,12 @@
             Orders & Invoices
             <span class="nav-badge">{{ state.orders.length }}</span>
           </button>
-          <button class="nav-item" :class="{ active: state.activePage === 'returns' }" @click="goPage('returns')">
+          <button
+            v-if="state.permissions.can_returns"
+            class="nav-item"
+            :class="{ active: state.activePage === 'returns' }"
+            @click="goPage('returns')"
+          >
             <i class="ti ti-arrow-back-up nav-icon"></i>
             Returns / Credit Note
           </button>
@@ -40,7 +45,12 @@
 
         <div class="sidebar-section">
           <div class="sidebar-section-label">Shift & Reports</div>
-          <button class="nav-item" :class="{ active: state.activePage === 'daily' }" @click="goPage('daily')">
+          <button
+            v-if="state.permissions.can_reports"
+            class="nav-item"
+            :class="{ active: state.activePage === 'daily' }"
+            @click="goPage('daily')"
+          >
             <i class="ti ti-chart-bar nav-icon"></i>
             Daily Sales Report
           </button>
@@ -60,32 +70,63 @@
             <i class="ti ti-users nav-icon"></i>
             Customers
           </button>
-          <button class="nav-item" :class="{ active: state.activePage === 'inventory' }" @click="goPage('inventory')">
+          <button
+            v-if="state.permissions.can_inventory"
+            class="nav-item"
+            :class="{ active: state.activePage === 'inventory' }"
+            @click="goPage('inventory')"
+          >
             <i class="ti ti-box nav-icon"></i>
             Inventory & Items
             <span v-if="lowStockCount" class="nav-badge warn">{{ lowStockCount }}</span>
           </button>
-          <button class="nav-item" :class="{ active: state.activePage === 'profiles' }" @click="goPage('profiles')">
+          <button
+            v-if="state.permissions.can_profiles"
+            class="nav-item"
+            :class="{ active: state.activePage === 'profiles' }"
+            @click="goPage('profiles')"
+          >
             <i class="ti ti-id-badge-2 nav-icon"></i>
             POS Profiles
             <span class="nav-badge ok">{{ state.profiles.length }}</span>
           </button>
-          <button class="nav-item" :class="{ active: state.activePage === 'settings' }" @click="goPage('settings')">
+          <button
+            v-if="state.permissions.can_settings"
+            class="nav-item"
+            :class="{ active: state.activePage === 'settings' }"
+            @click="goPage('settings')"
+          >
             <i class="ti ti-settings nav-icon"></i>
             POS Settings
           </button>
         </div>
+
+        <div v-if="state.posRole === 'CEO' || state.posRole === 'Administrator'" class="sidebar-section">
+          <div class="sidebar-section-label">Security</div>
+          <button
+            class="nav-item"
+            :class="{ active: state.activePage === 'access' }"
+            @click="goPage('access')"
+          >
+            <i class="ti ti-shield-lock nav-icon"></i>
+            Access Control
+            <span class="nav-badge ok">4</span>
+          </button>
+        </div>
       </div>
 
-      <div class="sidebar-footer">
-        <div class="user-row" title="Switch cashier" @click="showCashierModal = true">
+      <div class="sidebar-footer" style="display: flex; align-items: center; gap: 6px">
+        <div class="user-row" style="flex: 1; min-width: 0" title="Account & Role" @click="showCashierModal = true">
           <div class="avatar">{{ state.cashier.initials }}</div>
           <div class="user-info">
             <div class="user-name">{{ state.cashier.name }}</div>
-            <div class="user-role">{{ state.cashier.role }}</div>
+            <div class="user-role">{{ state.posRole }}</div>
           </div>
           <span class="status-dot" :class="{ closed: !state.sessionOpen }"></span>
         </div>
+        <button class="icon-btn" title="Logout" @click="logoutUser">
+          <i class="ti ti-logout"></i>
+        </button>
       </div>
     </nav>
 
@@ -102,17 +143,17 @@
           <div class="page-breadcrumb">{{ currentPageMeta.bread }}</div>
         </div>
 
-        <div class="search-wrap">
+        <div v-if="searchPlaceholder" class="search-wrap">
           <i class="ti ti-search search-icon"></i>
           <input
             v-model="state.searchQuery"
             class="search-input"
             type="text"
-            placeholder="Search items, invoices, customers…"
+            :placeholder="searchPlaceholder"
           />
         </div>
 
-        <div class="topbar-right">
+        <div class="topbar-right" :style="searchPlaceholder ? {} : { marginLeft: 'auto' }">
           <!-- Theme Switcher -->
           <div class="theme-wrap">
             <button class="theme-btn" @click="themeMenuOpen = !themeMenuOpen">
@@ -134,8 +175,13 @@
             </div>
           </div>
 
+          <!-- Loyalty Cards -->
+          <button class="btn btn-secondary btn-sm" title="Loyalty Membership Cards" @click="state.loyaltyModalOpen = true">
+            <i class="ti ti-id-badge-2"></i> Loyalty Cards
+          </button>
+
           <!-- Held Orders -->
-          <button class="icon-btn" title="Held Orders" @click="showHoldModal = true">
+          <button v-if="state.settings.holdOrders" class="icon-btn" title="Held Orders" @click="showHoldModal = true">
             <i class="ti ti-player-pause"></i>
             <span v-if="state.heldOrders.length" class="icon-badge">{{ state.heldOrders.length }}</span>
           </button>
@@ -167,6 +213,7 @@
       <DailyClosingView v-else-if="state.activePage === 'daily'" mode="daily" />
       <DailyClosingView v-else-if="state.activePage === 'opening'" mode="opening" />
       <DailyClosingView v-else-if="state.activePage === 'closing'" mode="closing" />
+      <AccessControlView v-else-if="state.activePage === 'access'" />
       <MasterDataView v-else :section="state.activePage" />
     </div>
 
@@ -254,7 +301,7 @@
       </div>
     </div>
 
-    <!-- Cashier Switcher Modal -->
+    <!-- Logged-in Account & Role Modal -->
     <div v-if="showCashierModal" class="modal-backdrop" @click.self="showCashierModal = false">
       <div class="modal-box" style="max-width: 390px">
         <div class="modal-head">
@@ -263,29 +310,38 @@
               <i class="ti ti-user-check"></i>
             </div>
             <div>
-              <div style="font-weight: 700; font-size: 15px; line-height: 1.2">Switch Cashier</div>
+              <div style="font-weight: 700; font-size: 15px; line-height: 1.2">Account & Role</div>
               <div style="font-size: 11.5px; font-weight: 400; color: var(--text-muted)">
-                Select active cashier for this terminal
+                Signed-in ERPNext session
               </div>
             </div>
           </div>
           <button class="icon-btn" @click="showCashierModal = false"><i class="ti ti-x"></i></button>
         </div>
-        <div class="modal-body" style="display: flex; flex-direction: column; gap: 8px">
-          <div
-            v-for="ca in state.cashiers"
-            :key="ca.name"
-            class="cart-cust"
-            style="margin: 0"
-            @click="state.cashier = ca; showCashierModal = false; toast('Switched cashier to ' + ca.name, 'ok')"
-          >
-            <div class="avatar">{{ ca.initials }}</div>
+        <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+          <div class="cart-cust" style="margin: 0; cursor: default">
+            <div class="avatar">{{ state.cashier.initials }}</div>
             <div style="flex: 1">
-              <div style="font-weight: 600">{{ ca.name }}</div>
-              <div style="font-size: 11.5px; color: var(--text-muted)">{{ ca.role }}</div>
+              <div style="font-weight: 600">{{ state.cashier.name }}</div>
+              <div style="font-size: 11.5px; color: var(--text-muted)">{{ state.cashier.user_id || state.cashier.role }}</div>
             </div>
-            <span v-if="state.cashier.name === ca.name" class="badge badge-ok">Active</span>
+            <span class="badge badge-info">{{ state.posRole }}</span>
           </div>
+          <div class="dp-card" style="margin: 0">
+            <div class="dp-row"><span>Role Tier</span><b>{{ state.posRole }}</b></div>
+            <div class="dp-row">
+              <span>Shift Status</span>
+              <span class="badge" :class="state.sessionOpen ? 'badge-ok' : 'badge-danger'">
+                {{ state.sessionOpen ? 'Open' : 'Closed' }}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot" style="justify-content: space-between">
+          <button class="btn btn-danger btn-sm" @click="logoutUser">
+            <i class="ti ti-logout"></i> Logout & Switch Account
+          </button>
+          <button class="btn btn-secondary btn-sm" @click="showCashierModal = false">Close</button>
         </div>
       </div>
     </div>
@@ -294,6 +350,8 @@
     <div class="toast-box">
       <div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.type">{{ t.msg }}</div>
     </div>
+
+    <LoyaltyCardModal />
   </div>
 </template>
 
@@ -305,7 +363,9 @@ import PosTerminal from './components/PosTerminal.vue'
 import OrdersView from './components/OrdersView.vue'
 import ReturnsView from './components/ReturnsView.vue'
 import DailyClosingView from './components/DailyClosingView.vue'
+import AccessControlView from './components/AccessControlView.vue'
 import MasterDataView from './components/MasterDataView.vue'
+import LoyaltyCardModal from './components/LoyaltyCardModal.vue'
 
 const { state, cartCount, lowStockCount, setTheme, resumeHeldOrder, loadFromFrappe, toast } = usePosStore()
 
@@ -328,13 +388,36 @@ const PAGE_META = {
   inventory: { title: 'Inventory & Items', bread: 'Master Data › Stock Lookup' },
   profiles: { title: 'POS Profiles', bread: 'Configuration › POS Profiles' },
   settings: { title: 'POS Settings', bread: 'Configuration › Settings' },
+  access: { title: 'Access Control', bread: 'Security › Role & Permission Management' },
 }
 
+const SEARCH_PLACEHOLDERS = {
+  pos: 'Search items by name or SKU…',
+  orders: 'Search invoices by # or customer…',
+  customers: 'Search customers by name or phone…',
+  inventory: 'Search inventory by name or SKU…',
+}
+
+const searchPlaceholder = computed(() => SEARCH_PLACEHOLDERS[state.activePage] || '')
 const currentPageMeta = computed(() => PAGE_META[state.activePage] || PAGE_META.pos)
 const currentThemeLabel = computed(() => THEMES.find((t) => t.id === state.theme)?.label || 'Ocean Dark')
 
+const PAGE_PERM = {
+  returns: 'can_returns',
+  daily: 'can_reports',
+  inventory: 'can_inventory',
+  profiles: 'can_profiles',
+  settings: 'can_settings',
+}
+
 function goPage(page) {
+  const perm = PAGE_PERM[page]
+  if (perm && !state.permissions[perm]) {
+    toast(`Access denied for role ${state.posRole}`, 'warn')
+    return
+  }
   state.activePage = page
+  state.searchQuery = ''
   sidebarOpen.value = false
 }
 
@@ -348,6 +431,18 @@ function toggleSession() {
   state.sessionOpen = !state.sessionOpen
   showSessionModal.value = false
   toast(state.sessionOpen ? 'POS Session opened' : 'POS Session closed', state.sessionOpen ? 'ok' : 'warn')
+}
+
+async function logoutUser() {
+  try {
+    await fetch('/api/method/logout', {
+      method: 'POST',
+      headers: { 'X-Frappe-CSRF-Token': window.csrf_token || '' },
+    })
+  } catch {
+    // proceed to login redirect even if request fails
+  }
+  window.location.href = '/login?redirect-to=/velopos'
 }
 
 onMounted(() => {

@@ -48,7 +48,7 @@
         </thead>
         <tbody>
           <tr
-            v-for="o in filteredOrders"
+            v-for="o in pagedOrders"
             :key="o.id"
             :class="{ selected: selectedId === o.id }"
             style="cursor: pointer"
@@ -81,6 +81,8 @@
         </tbody>
       </table>
     </div>
+
+    <PagerBar v-model="ordersPage" :total="filteredOrders.length" :page-size="12" />
 
     <!-- Slide-Over Detail Drawer -->
     <div v-if="selectedOrder" class="drawer-backdrop" @click.self="selectedId = null">
@@ -146,11 +148,12 @@
               <div style="flex: 1; min-width: 0">
                 <div style="font-weight: 600; font-size: 13px">{{ it.name }}</div>
                 <div style="font-size: 11.5px; color: var(--text-muted); font-family: var(--font-mono)">
-                  {{ c }}{{ it.price.toFixed(2) }} × {{ it.qty }}
+                  {{ c }}{{ itemUnit(it).toFixed(2) }} × {{ it.qty }}
+                  <span v-if="it.discountPct" class="badge badge-ok" style="padding: 1px 5px; font-size: 10px">-{{ it.discountPct }}%</span>
                 </div>
               </div>
               <div style="font-family: var(--font-mono); font-weight: 700; font-size: 13px">
-                {{ c }}{{ (it.price * it.qty).toFixed(2) }}
+                {{ c }}{{ (itemUnit(it) * it.qty).toFixed(2) }}
               </div>
             </div>
           </div>
@@ -158,7 +161,15 @@
           <!-- Totals Card -->
           <div class="dp-card" style="margin-bottom: 0">
             <div class="dp-row"><span>Subtotal</span><span style="font-family: var(--font-mono)">{{ c }}{{ orderSubtotal(selectedOrder).toFixed(2) }}</span></div>
+            <div v-if="orderDiscount(selectedOrder) > 0" class="dp-row" style="color: var(--success)">
+              <span>Discount ({{ selectedOrder.discountPct }}%)</span>
+              <span style="font-family: var(--font-mono)">-{{ c }}{{ orderDiscount(selectedOrder).toFixed(2) }}</span>
+            </div>
             <div class="dp-row"><span>GST ({{ state.settings.taxRate }}%)</span><span style="font-family: var(--font-mono)">{{ c }}{{ orderTax(selectedOrder).toFixed(2) }}</span></div>
+            <div v-if="Number(selectedOrder.loyalty_amount || 0) > 0" class="dp-row" style="color: var(--accent)">
+              <span>Loyalty ({{ selectedOrder.loyalty_points }} pts)</span>
+              <span style="font-family: var(--font-mono)">-{{ c }}{{ Number(selectedOrder.loyalty_amount).toFixed(2) }}</span>
+            </div>
             <div class="sum-total" style="font-size: 15px; margin-top: 8px; padding-top: 8px">
               <span>Total</span>
               <span>{{ c }}{{ orderTotal(selectedOrder).toFixed(2) }}</span>
@@ -167,11 +178,11 @@
         </div>
 
         <div class="dp-acts" style="background: var(--bg-surface)">
-          <button class="btn btn-primary btn-sm" style="flex: 1" @click="toast('Printing receipt for ' + selectedOrder.id, 'ok')">
+          <button class="btn btn-primary btn-sm" style="flex: 1" @click="printOrderReceipt(selectedOrder)">
             <i class="ti ti-printer"></i> Print Receipt
           </button>
           <button
-            v-if="selectedOrder.status === 'Paid'"
+            v-if="selectedOrder.status === 'Paid' && state.permissions.can_returns"
             class="btn btn-secondary btn-sm"
             @click="markReturn(selectedOrder)"
           >
@@ -185,7 +196,7 @@
             <i class="ti ti-check"></i> Mark Paid
           </button>
           <button
-            v-if="selectedOrder.status !== 'Cancelled'"
+            v-if="selectedOrder.status !== 'Cancelled' && state.permissions.can_cancel"
             class="btn btn-danger btn-sm"
             @click="cancelOrder(selectedOrder)"
           >
@@ -198,11 +209,19 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { usePosStore } from '../stores/posStore'
+import { printReceipt } from '../utils/receiptPrinter'
+import PagerBar from './PagerBar.vue'
 
 const { state, toast, submitInvoiceInErp, cancelInvoiceInErp, returnInvoiceInErp } = usePosStore()
 const c = computed(() => state.settings.currency)
+
+function printOrderReceipt(order) {
+  if (!printReceipt(order, state.settings, state.cashier.name)) {
+    toast('Allow popups to print receipt', 'warn')
+  }
+}
 
 const statusTab = ref('All')
 const payFilter = ref('')
@@ -213,6 +232,7 @@ function countByStatus(tab) {
   return state.orders.filter((o) => o.status === tab).length
 }
 
+const ordersPage = ref(1)
 const filteredOrders = computed(() => {
   const q = state.searchQuery.trim().toLowerCase()
   return state.orders.filter(
@@ -222,17 +242,32 @@ const filteredOrders = computed(() => {
       (!q || o.id.toLowerCase().includes(q) || o.cust.toLowerCase().includes(q))
   )
 })
+const pagedOrders = computed(() => {
+  const start = (ordersPage.value - 1) * 12
+  return filteredOrders.value.slice(start, start + 12)
+})
+watch([statusTab, payFilter, () => state.searchQuery], () => {
+  ordersPage.value = 1
+})
 
 const selectedOrder = computed(() => state.orders.find((o) => o.id === selectedId.value) || null)
 
+function itemUnit(it) {
+  return Number(it.price || 0) * (1 - Number(it.discountPct || 0) / 100)
+}
 function orderSubtotal(o) {
-  return o.items.reduce((s, i) => s + i.price * i.qty, 0)
+  return o.items.reduce((s, i) => s + itemUnit(i) * i.qty, 0)
+}
+function orderDiscount(o) {
+  return (orderSubtotal(o) * Number(o.discountPct || 0)) / 100
 }
 function orderTax(o) {
-  return (orderSubtotal(o) * state.settings.taxRate) / 100
+  return ((orderSubtotal(o) - orderDiscount(o)) * state.settings.taxRate) / 100
 }
 function orderTotal(o) {
-  return orderSubtotal(o) + orderTax(o)
+  if (o.total !== undefined && o.total !== null) return Number(o.total)
+  const raw = orderSubtotal(o) - orderDiscount(o) + orderTax(o) - Number(o.loyalty_amount || 0)
+  return Math.max(0, state.settings.rounding ? Math.round(raw) : raw)
 }
 function totalUnits(o) {
   return o.items.reduce((s, i) => s + i.qty, 0)

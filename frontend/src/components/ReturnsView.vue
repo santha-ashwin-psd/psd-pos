@@ -1,8 +1,38 @@
 <template>
-  <div class="content" style="display: flex; flex-direction: column; gap: 14px; max-width: 820px">
+  <div class="content" style="display: flex; flex-direction: column; gap: 16px">
     <div>
       <div style="font-size: 18px; font-weight: 700; letter-spacing: -0.2px">Returns & Credit Notes</div>
       <div style="font-size: 12.5px; color: var(--text-muted)">Process customer returns and issue credit notes</div>
+    </div>
+
+    <div class="kpi-strip">
+      <div class="kpi-card">
+        <div>
+          <div class="kpi-lbl">Returns Recorded</div>
+          <div class="kpi-val">{{ returnOrders.length }}</div>
+        </div>
+        <div class="kpi-icon" style="background: var(--warning-soft); color: var(--warning)">
+          <i class="ti ti-arrow-back-up"></i>
+        </div>
+      </div>
+      <div class="kpi-card">
+        <div>
+          <div class="kpi-lbl">Refunded Amount</div>
+          <div class="kpi-val">{{ c }}{{ totalRefunded.toFixed(0) }}</div>
+        </div>
+        <div class="kpi-icon" style="background: var(--danger-soft); color: var(--danger)">
+          <i class="ti ti-currency-rupee"></i>
+        </div>
+      </div>
+      <div class="kpi-card">
+        <div>
+          <div class="kpi-lbl">Restocked Units</div>
+          <div class="kpi-val">{{ restockedUnits }}</div>
+        </div>
+        <div class="kpi-icon" style="background: var(--success-soft); color: var(--success)">
+          <i class="ti ti-package"></i>
+        </div>
+      </div>
     </div>
     <div class="card">
       <div class="card-head">
@@ -33,21 +63,28 @@
           </div>
         </div>
 
-        <div v-if="targetOrder" class="card" style="background: var(--bg-elevated)">
-          <div class="card-head">
+        <div
+          v-if="targetOrder"
+          class="card"
+          style="background: var(--bg-elevated); border-left: 3px solid var(--accent)"
+        >
+          <div class="card-head" style="background: var(--bg-surface)">
             <span style="font-weight: 600">{{ targetOrder.id }} — {{ targetOrder.cust }}</span>
             <span class="badge badge-paid">{{ targetOrder.pay }}</span>
           </div>
-          <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
+          <div class="card-body" style="display: flex; flex-direction: column; gap: 10px">
             <div
               v-for="(it, idx) in targetOrder.items"
               :key="idx"
-              style="display: flex; justify-content: space-between; font-size: 13px"
+              style="display: flex; justify-content: space-between; font-size: 13px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font-weight: 500"
             >
               <span>{{ it.name }} × {{ it.qty }}</span>
               <span style="font-family: var(--font-mono)">{{ c }}{{ (it.price * it.qty).toFixed(2) }}</span>
             </div>
-            <div class="sum-total" style="font-size: 15px">
+            <div
+              class="sum-total"
+              style="font-size: 15px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px"
+            >
               <span>Refund Amount (incl. GST)</span>
               <span style="color: var(--warning)">{{ c }}{{ calcTotal(targetOrder).toFixed(2) }}</span>
             </div>
@@ -60,6 +97,66 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px">
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-receipt-refund"></i> Refund & Restock Options</span>
+          <span class="badge badge-info">ERPNext Credit Note</span>
+        </div>
+        <div class="card-body" style="display: flex; flex-direction: column; gap: 10px">
+          <div class="dp-row"><span>Refund Mode</span><b>Original Payment / Cash</b></div>
+          <div class="dp-row"><span>Update Stock (Restock)</span><span class="badge badge-ok">Enabled</span></div>
+          <div class="dp-row"><span>Authorized Role</span><span class="badge badge-info">{{ state.posRole }}</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-info-circle"></i> Return Policy</span>
+          <span class="badge badge-ok">Active</span>
+        </div>
+        <div class="card-body" style="display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; color: var(--text-muted)">
+          <div>• Full or partial returns create a linked Credit Note against the original POS Invoice.</div>
+          <div>• Items returned through POS are automatically restocked in ERPNext.</div>
+          <div>• Only Store Manager, Administrator, or CEO can issue refunds.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span style="font-weight: 700">Recent Returns & Credit Notes</span>
+        <span class="badge badge-info">{{ returnOrders.length }} Records</span>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Invoice #</th>
+            <th>Customer</th>
+            <th>Time</th>
+            <th>Payment</th>
+            <th style="text-align: right">Amount</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="ro in returnOrders" :key="ro.id">
+            <td style="font-family: var(--font-mono); font-weight: 600; color: var(--accent)">{{ ro.id }}</td>
+            <td style="font-weight: 500">{{ ro.cust }}</td>
+            <td style="color: var(--text-muted)">{{ ro.time }}</td>
+            <td>{{ ro.pay }}</td>
+            <td style="text-align: right; font-family: var(--font-mono); font-weight: 600">-{{ c }}{{ calcTotal(ro).toFixed(2) }}</td>
+            <td><span class="badge badge-danger">Returned</span></td>
+          </tr>
+          <tr v-if="!returnOrders.length">
+            <td colspan="6" style="text-align: center; padding: 24px; color: var(--text-muted)">
+              No returns recorded yet
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </template>
@@ -74,6 +171,11 @@ const selectedInvId = ref('')
 const reason = ref('Damaged / Defective')
 
 const paidOrders = computed(() => state.orders.filter((o) => o.status === 'Paid'))
+const returnOrders = computed(() => state.orders.filter((o) => o.status === 'Return'))
+const totalRefunded = computed(() => returnOrders.value.reduce((s, o) => s + calcTotal(o), 0))
+const restockedUnits = computed(() =>
+  returnOrders.value.reduce((s, o) => s + o.items.reduce((q, i) => q + i.qty, 0), 0)
+)
 const targetOrder = computed(() => state.orders.find((o) => o.id === selectedInvId.value) || null)
 
 function calcTotal(o) {
@@ -83,6 +185,14 @@ function calcTotal(o) {
 
 async function submitReturn() {
   if (!targetOrder.value) return
+  const limitDays = Number(state.settings.returnDaysLimit || 0)
+  if (limitDays > 0 && targetOrder.value.date) {
+    const diffDays = Math.floor((Date.now() - new Date(targetOrder.value.date).getTime()) / 86400000)
+    if (diffDays > limitDays) {
+      toast(`Return period expired (${limitDays}-day limit)`, 'warn')
+      return
+    }
+  }
   try {
     await returnInvoiceInErp(targetOrder.value.id, reason.value)
     targetOrder.value.status = 'Return'

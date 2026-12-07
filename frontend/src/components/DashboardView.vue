@@ -131,6 +131,104 @@
         </div>
       </div>
     </div>
+
+    <!-- Hourly Sales + Top Items (Managers / CEO / Admin) -->
+    <div v-if="state.permissions.can_reports" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px">
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-chart-bar"></i> Hourly Sales Today</span>
+          <span class="badge badge-info">Today</span>
+        </div>
+        <div class="card-body">
+          <div v-if="!hourlyData.length" style="text-align: center; padding: 28px; color: var(--text-muted)">
+            No paid invoices yet today.
+          </div>
+          <div v-else class="hour-chart">
+            <div
+              v-for="bar in hourlyData"
+              :key="bar.label"
+              class="hour-bar-wrap"
+              :title="`${bar.label}: ${c}${bar.val.toFixed(2)}`"
+            >
+              <div class="hour-bar" :style="{ height: Math.max(6, (bar.val / maxHour) * 125) + 'px' }"></div>
+              <div class="hour-lbl">{{ bar.label }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-flame"></i> Top Selling Items</span>
+          <span class="badge badge-ok">Today</span>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Item</th>
+              <th>Qty</th>
+              <th style="text-align: right">Revenue</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="it in topItems" :key="it.name">
+              <td style="font-weight: 600">{{ it.name }}</td>
+              <td>{{ it.qty }}</td>
+              <td style="text-align: right; font-family: var(--font-mono); font-weight: 600">{{ c }}{{ it.rev.toFixed(2) }}</td>
+            </tr>
+            <tr v-if="!topItems.length">
+              <td colspan="3" style="text-align: center; color: var(--text-muted); padding: 20px">No sales data yet</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Shift & Cash Drawer + Terminal Health -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px">
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-cash-register"></i> Shift & Cash Drawer</span>
+          <span class="badge" :class="state.sessionOpen ? 'badge-ok' : 'badge-danger'">
+            {{ state.sessionOpen ? 'Shift Open' : 'Shift Closed' }}
+          </span>
+        </div>
+        <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
+          <div class="dp-row"><span>Active Counter</span><b>{{ activeCounter }}</b></div>
+          <div class="dp-row"><span>Opening Float</span><b style="font-family: var(--font-mono)">{{ c }}{{ openingFloat.toFixed(2) }}</b></div>
+          <div class="dp-row"><span>Cash Sales Today</span><b style="font-family: var(--font-mono)">{{ c }}{{ (payBreakdown.Cash || 0).toFixed(2) }}</b></div>
+          <div class="dp-row">
+            <span>Expected Cash in Drawer</span>
+            <b style="font-family: var(--font-mono); color: var(--success)">{{ c }}{{ (openingFloat + (payBreakdown.Cash || 0)).toFixed(2) }}</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-cloud-check"></i> Sync & Terminal Health</span>
+          <span class="badge" :class="state.backendConnected ? 'badge-ok' : 'badge-warn'">
+            {{ state.backendConnected ? 'Online' : 'Offline' }}
+          </span>
+        </div>
+        <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
+          <div class="dp-row">
+            <span>ERPNext Connection</span>
+            <span class="badge" :class="state.backendConnected ? 'badge-ok' : 'badge-warn'">
+              {{ state.backendConnected ? 'Connected' : 'Disconnected' }}
+            </span>
+          </div>
+          <div class="dp-row"><span>Active Role</span><span class="badge badge-info">{{ state.posRole }}</span></div>
+          <div class="dp-row">
+            <span>Barcode Scanner</span>
+            <span class="badge" :class="state.settings.barcodeScanner ? 'badge-ok' : 'badge-warn'">
+              {{ state.settings.barcodeScanner ? 'Ready' : 'Disabled' }}
+            </span>
+          </div>
+          <div class="dp-row"><span>Held Orders</span><b>{{ state.heldOrders.length }}</b></div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -145,8 +243,19 @@ const avgTicket = computed(() => (paidTxCount.value ? todaySales.value / paidTxC
 const recentOrders = computed(() => state.orders.slice(0, 5))
 const lowStockItems = computed(() => state.products.filter((p) => p.stock <= p.reorder).slice(0, 5))
 
+const todayStr = () => new Date().toISOString().slice(0, 10)
+const openEntry = computed(() => state.openingEntries.find((e) => e.status === 'Open'))
+const activeCounter = computed(() => openEntry.value?.profile || state.profiles[0]?.name || 'Default Counter')
+const openingFloat = computed(() => Number(openEntry.value?.amount ?? state.openingCash ?? 0))
+
+const todayPaidOrders = computed(() => {
+  const today = todayStr()
+  return state.orders.filter((o) => o.status === 'Paid' && (!o.date || o.date === today))
+})
+
 function orderTotal(o) {
-  return o.items.reduce((s, i) => s + i.price * i.qty, 0) * (1 + state.settings.taxRate / 100)
+  if (o.total != null) return Number(o.total)
+  return o.items.reduce((s, i) => s + i.price * (1 - (i.discountPct || 0) / 100) * i.qty, 0) * (1 + state.settings.taxRate / 100)
 }
 
 function statusClass(status) {
@@ -158,11 +267,45 @@ function statusClass(status) {
 
 const payBreakdown = computed(() => {
   const totals = { Cash: 0, Card: 0, UPI: 0 }
-  for (const o of state.orders) {
-    if (o.status !== 'Paid') continue
-    const tot = orderTotal(o)
-    if (totals[o.pay] !== undefined) totals[o.pay] += tot
+  if (state.settings.creditPayment) totals.Credit = 0
+  for (const o of todayPaidOrders.value) {
+    if (Array.isArray(o.payments) && o.payments.length) {
+      for (const p of o.payments) {
+        const m = p.mode_of_payment || 'Cash'
+        totals[m] = (totals[m] || 0) + Number(p.amount || 0)
+      }
+    } else {
+      const m = o.pay || 'Cash'
+      totals[m] = (totals[m] || 0) + orderTotal(o)
+    }
   }
   return totals
+})
+
+const hourlyData = computed(() => {
+  const buckets = {}
+  for (const o of todayPaidOrders.value) {
+    if (!o.time) continue
+    const h = parseInt(o.time.split(':')[0], 10)
+    if (Number.isNaN(h)) continue
+    buckets[h] = (buckets[h] || 0) + orderTotal(o)
+  }
+  return Object.entries(buckets)
+    .map(([h, val]) => ({ hour: Number(h), label: `${String(h).padStart(2, '0')}h`, val }))
+    .sort((a, b) => a.hour - b.hour)
+})
+
+const maxHour = computed(() => Math.max(1, ...hourlyData.value.map((b) => b.val)))
+
+const topItems = computed(() => {
+  const map = {}
+  for (const o of todayPaidOrders.value) {
+    for (const it of o.items) {
+      if (!map[it.name]) map[it.name] = { name: it.name, qty: 0, rev: 0 }
+      map[it.name].qty += it.qty
+      map[it.name].rev += it.price * (1 - (it.discountPct || 0) / 100) * it.qty
+    }
+  }
+  return Object.values(map).sort((a, b) => b.rev - a.rev).slice(0, 5)
 })
 </script>
