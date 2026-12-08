@@ -123,6 +123,68 @@
           </div>
         </div>
       </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-trending-up"></i> Advanced Analytics · Profit &amp; Margin Report</span>
+          <span class="badge badge-ok">Margin {{ advancedStats.margin.toFixed(1) }}%</span>
+        </div>
+        <div class="card-body" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px">
+          <div class="dp-card" style="margin: 0"><div class="dp-row"><span>Product Revenue</span><b style="font-family: var(--font-mono)">{{ c }}{{ advancedStats.revenue.toFixed(0) }}</b></div></div>
+          <div class="dp-card" style="margin: 0"><div class="dp-row"><span>Est. COGS</span><b style="font-family: var(--font-mono)">{{ c }}{{ advancedStats.cogs.toFixed(0) }}</b></div></div>
+          <div class="dp-card" style="margin: 0"><div class="dp-row"><span>Gross Profit</span><b style="font-family: var(--font-mono); color: var(--success)">{{ c }}{{ advancedStats.profit.toFixed(0) }}</b></div></div>
+          <div class="dp-card" style="margin: 0"><div class="dp-row"><span>Repeat Buyers</span><b style="font-family: var(--font-mono); color: var(--accent)">{{ advancedStats.repeatRate }}%</b></div></div>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; padding: 0 16px 16px">
+          <div class="card">
+            <div class="card-head"><span style="font-weight: 700"><i class="ti ti-user-check"></i> Cashier Performance</span></div>
+            <table class="data-table"><thead><tr><th>Cashier</th><th>Bills</th><th style="text-align: right">Sales</th></tr></thead><tbody>
+              <tr v-for="row in advancedStats.cashiers" :key="row.name"><td style="font-weight:600">{{ row.name }}</td><td>{{ row.count }}</td><td style="text-align:right;font-family:var(--font-mono);font-weight:600">{{ c }}{{ row.sales.toFixed(0) }}</td></tr>
+            </tbody></table>
+          </div>
+          <div class="card">
+            <div class="card-head"><span style="font-weight: 700"><i class="ti ti-chart-donut"></i> Buying Trends</span></div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:8px">
+              <div v-for="cat in advancedStats.categories" :key="cat.name" class="dp-row"><span style="font-weight:600">{{ cat.name }}</span><span style="font-family:var(--font-mono)">{{ c }}{{ cat.value.toFixed(0) }} ({{ cat.pct }}%)</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-file-spreadsheet"></i> GST Tax Summary (CGST / SGST Split)</span>
+          <button class="btn btn-secondary btn-sm" @click="exportGstCsv">
+            <i class="ti ti-download"></i> Export GST CSV
+          </button>
+        </div>
+        <div class="card-body" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px">
+          <div class="dp-card" style="margin: 0">
+            <div class="dp-row">
+              <span>Taxable Value</span>
+              <b style="font-family: var(--font-mono)">{{ c }}{{ netSalesExclTax.toFixed(2) }}</b>
+            </div>
+          </div>
+          <div class="dp-card" style="margin: 0">
+            <div class="dp-row">
+              <span>CGST ({{ (Number(state.settings.taxRate || 0) / 2).toFixed(1) }}%)</span>
+              <b style="font-family: var(--font-mono)">{{ c }}{{ (taxCollected / 2).toFixed(2) }}</b>
+            </div>
+          </div>
+          <div class="dp-card" style="margin: 0">
+            <div class="dp-row">
+              <span>SGST ({{ (Number(state.settings.taxRate || 0) / 2).toFixed(1) }}%)</span>
+              <b style="font-family: var(--font-mono)">{{ c }}{{ (taxCollected / 2).toFixed(2) }}</b>
+            </div>
+          </div>
+          <div class="dp-card" style="margin: 0">
+            <div class="dp-row">
+              <span>Total GST</span>
+              <b style="font-family: var(--font-mono); color: var(--accent)">{{ c }}{{ taxCollected.toFixed(2) }}</b>
+            </div>
+          </div>
+        </div>
+      </div>
     </template>
 
     <!-- POS OPENING ENTRY -->
@@ -218,12 +280,8 @@
             </tbody>
           </table>
         </div>
-        <div v-if="canLoadMoreOpening" style="padding: 12px; text-align: center; border-top: 1px solid var(--border)">
-          <button class="btn btn-secondary btn-sm" :disabled="loadingMoreOpening" @click="loadMoreOpening">
-            <i class="ti ti-chevrons-down"></i> {{ loadingMoreOpening ? 'Loading...' : 'Load More Opening Entries' }}
-          </button>
-        </div>
       </div>
+      <PagerBar v-model="openingPage" :total="state.openingEntries.length" :page-size="5" />
     </template>
 
     <!-- POS CLOSING ENTRY -->
@@ -345,6 +403,7 @@
 </template>
 
 <script setup>
+import PagerBar from './PagerBar.vue'
 import { ref, reactive, computed } from 'vue'
 import { usePosStore } from '../stores/posStore'
 
@@ -362,7 +421,11 @@ const hasMoreClosingServer = ref(true)
 const loadingMoreOpening = ref(false)
 const loadingMoreClosing = ref(false)
 
-const visibleOpeningEntries = computed(() => state.openingEntries.slice(0, openingVisibleCount.value))
+const openingPage = ref(1)
+const visibleOpeningEntries = computed(() => {
+  const start = (openingPage.value - 1) * 5
+  return state.openingEntries.slice(start, start + 5)
+})
 const visibleClosingEntries = computed(() => state.closingEntries.slice(0, closingVisibleCount.value))
 const canLoadMoreOpening = computed(
   () => openingVisibleCount.value < state.openingEntries.length || (hasMoreOpeningServer.value && state.openingEntries.length >= 20)
@@ -416,6 +479,33 @@ async function submitOpening() {
 }
 
 const todayStr = () => new Date().toISOString().slice(0, 10)
+
+function exportGstCsv() {
+  const rate = Number(state.settings.taxRate || 18)
+  const half = rate / 2
+  const rows = [['Invoice', 'Date', 'Customer', 'Taxable Value', `CGST (${half}%)`, `SGST (${half}%)`, 'Total Tax', 'Grand Total']]
+  for (const inv of todayPaidOrders.value) {
+    const tot = orderTotal(inv)
+    const taxable = tot / (1 + rate / 100)
+    const tax = tot - taxable
+    rows.push([
+      inv.id,
+      inv.date || todayStr(),
+      inv.cust,
+      taxable.toFixed(2),
+      (tax / 2).toFixed(2),
+      (tax / 2).toFixed(2),
+      tax.toFixed(2),
+      tot.toFixed(2),
+    ])
+  }
+  const csv = rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n')
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+  a.download = 'velopos-gst-summary.csv'
+  a.click()
+  toast('Exported GST Summary CSV', 'ok')
+}
 
 function orderTotal(o) {
   if (o.total != null) return Number(o.total)
@@ -522,4 +612,48 @@ function exportReportCsv() {
   a.click()
   toast('Report CSV exported', 'ok')
 }
+
+const advancedStats = computed(() => {
+  let revenue = 0
+  let cogs = 0
+  let units = 0
+  const cashiers = {}
+  const categories = {}
+  const customerCounts = {}
+
+  for (const inv of todayPaidOrders.value) {
+    const cashier = inv.cashier || state.cashier.name || 'Cashier'
+    const invoiceTotal = orderTotal(inv)
+    if (!cashiers[cashier]) cashiers[cashier] = { name: cashier, count: 0, sales: 0 }
+    cashiers[cashier].count += 1
+    cashiers[cashier].sales += invoiceTotal
+    customerCounts[inv.cust] = (customerCounts[inv.cust] || 0) + 1
+
+    for (const item of inv.items || []) {
+      const product = state.products.find((p) => p.item_code === item.item_code || p.name === item.name)
+      const lineRevenue = Number(item.price || 0) * (1 - Number(item.discountPct || 0) / 100) * Number(item.qty || 1)
+      const unitCost = product?.cost ? Number(product.cost) : Number(item.price || 0) * 0.7
+      revenue += lineRevenue
+      cogs += unitCost * Number(item.qty || 1)
+      units += Number(item.qty || 1)
+      const category = product?.cat || 'General'
+      categories[category] = (categories[category] || 0) + lineRevenue
+    }
+  }
+
+  const profit = Math.max(0, revenue - cogs)
+  const margin = revenue > 0 ? (profit / revenue) * 100 : 0
+  const repeatBuyers = state.customers.filter((c) => (c.orders || 0) >= 2).length
+  const repeatRate = state.customers.length ? Math.round((repeatBuyers / state.customers.length) * 100) : 0
+
+  return {
+    revenue,
+    cogs,
+    profit,
+    margin,
+    repeatRate,
+    cashiers: Object.values(cashiers).sort((a, b) => b.sales - a.sales),
+    categories: Object.entries(categories).map(([name, value]) => ({ name, value, pct: revenue > 0 ? Math.round((value / revenue) * 100) : 0 })).sort((a, b) => b.value - a.value),
+  }
+})
 </script>

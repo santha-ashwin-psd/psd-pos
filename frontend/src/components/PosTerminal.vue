@@ -80,7 +80,23 @@
             <i v-else class="ti ti-package"></i>
           </div>
           <div class="prod-name">{{ p.name }}</div>
-          <div class="prod-sku">{{ p.item_code }}</div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px">
+            <span class="prod-sku">{{ p.item_code }}</span>
+            <span
+              v-if="expirySummary(p).expiredCount > 0"
+              class="badge badge-danger"
+              style="padding: 1px 5px; font-size: 9.5px"
+            >
+              Expired
+            </span>
+            <span
+              v-else-if="expirySummary(p).nearCount > 0"
+              class="badge badge-warn"
+              style="padding: 1px 5px; font-size: 9.5px"
+            >
+              Exp {{ expirySummary(p).nearestDays }}d
+            </span>
+          </div>
           <div class="prod-foot">
             <span class="prod-price" style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap">
               <template v-if="p.discountPct">
@@ -99,7 +115,7 @@
         </div>
       </div>
 
-      <PagerBar v-model="prodPage" :total="filteredProducts.length" :page-size="12" />
+      <PagerBar v-model="prodPage" :total="filteredProducts.length" :page-size="15" />
     </div>
 
     <!-- Right: Docked Cart Panel -->
@@ -136,7 +152,11 @@
         <div style="flex: 1; min-width: 0">
           <div style="font-size: 13px; font-weight: 600">{{ state.selectedCustomer?.name || 'Select Customer' }}</div>
           <div style="font-size: 11px; color: var(--text-muted)">
-            {{ state.selectedCustomer ? `${state.selectedCustomer.group} · ${state.selectedCustomer.loyalty} pts` : 'Click to pick customer' }}
+            {{
+              state.selectedCustomer
+                ? `${resolveCustomerTier(state.selectedCustomer)} (${MEMBERSHIP_PLANS[resolveCustomerTier(state.selectedCustomer)].discountPct}% off) · ${state.selectedCustomer.loyalty} pts`
+                : 'Click to pick customer'
+            }}
           </div>
         </div>
         <i class="ti ti-chevron-right" style="color: var(--text-muted)"></i>
@@ -210,6 +230,42 @@
       </div>
 
       <div class="cart-footer">
+        <div style="display: flex; gap: 6px; margin-bottom: 8px">
+          <div
+            v-if="state.appliedCoupon"
+            style="
+              flex: 1;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              background: var(--success-soft);
+              color: var(--success);
+              padding: 4px 8px;
+              border-radius: 6px;
+              font-size: 11.5px;
+              font-weight: 600;
+            "
+          >
+            <span>Coupon: {{ state.appliedCoupon.code }}</span>
+            <button
+              type="button"
+              style="background: none; border: 0; color: inherit; cursor: pointer; font-weight: 700"
+              @click="clearCpn"
+            >
+              ×
+            </button>
+          </div>
+          <div v-else style="display: flex; gap: 5px; flex: 1">
+            <input
+              v-model="cpnCode"
+              class="form-control"
+              placeholder="Coupon (WELCOME100)"
+              style="padding: 5px 8px; font-size: 12px"
+              @keyup.enter="applyCpn"
+            />
+            <button type="button" class="btn btn-secondary btn-sm" @click="applyCpn">Apply</button>
+          </div>
+        </div>
         <div class="sum-row">
           <span>Subtotal</span>
           <span>{{ c }}{{ cartSubtotal.toFixed(2) }}</span>
@@ -217,6 +273,10 @@
         <div v-if="cartDiscount > 0" class="sum-row" style="color: var(--success)">
           <span>Discount ({{ state.discountPct }}%)</span>
           <span>-{{ c }}{{ cartDiscount.toFixed(2) }}</span>
+        </div>
+        <div v-if="cartPromo.amount > 0" class="sum-row" style="color: var(--success); font-weight: 600">
+          <span>Auto-Promo ({{ cartPromo.applied.length }})</span>
+          <span>-{{ c }}{{ cartPromo.amount.toFixed(2) }}</span>
         </div>
         <div class="sum-row">
           <span>Tax ({{ state.settings.taxRate }}% GST)</span>
@@ -243,6 +303,52 @@
           >
             <i class="ti ti-cash"></i> Pay {{ c }}{{ cartTotal.toFixed(0) }}
           </button>
+        </div>
+
+        <button
+          v-if="state.cart.length"
+          type="button"
+          class="btn btn-secondary btn-sm"
+          style="width: 100%; margin-top: 7px"
+          @click="openCustScreen"
+        >
+          <i class="ti ti-qrcode"></i> Customer Display &amp; Dynamic UPI QR
+        </button>
+
+        <div
+          v-if="state.lastOrder"
+          style="
+            margin-top: 8px;
+            padding: 7px 9px;
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            font-size: 11.5px;
+          "
+        >
+          <span style="font-weight: 600; color: var(--success)">Last: {{ state.lastOrder.id }}</span>
+          <div style="display: flex; gap: 5px">
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              style="padding: 3px 7px; font-size: 11px"
+              @click="printReceipt(state.lastOrder, state.settings, state.cashier.name)"
+            >
+              Print
+            </button>
+            <button
+              type="button"
+              class="btn btn-success btn-sm"
+              style="padding: 3px 7px; font-size: 11px"
+              @click="sendWhatsAppReceipt(state.lastOrder)"
+            >
+              WhatsApp
+            </button>
+          </div>
         </div>
       </div>
     </aside>
@@ -301,8 +407,12 @@
           </template>
 
           <template v-else>
+            <div style="font-size: 12px; color: var(--text-muted)">
+              {{ filteredCustomers.length }} customer{{ filteredCustomers.length === 1 ? '' : 's' }} found
+            </div>
+            <div style="max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px">
             <div
-              v-for="cust in filteredCustomers"
+              v-for="cust in pagedCustomers"
               :key="cust.name"
               class="cart-cust"
               style="margin: 0"
@@ -315,6 +425,8 @@
               </div>
               <span class="badge badge-info">{{ cust.loyalty }} pts</span>
             </div>
+            </div>
+            <PagerBar v-model="custPage" :total="filteredCustomers.length" :page-size="20" />
           </template>
         </div>
       </div>
@@ -420,6 +532,58 @@
             </div>
           </div>
 
+          <div
+            v-if="(state.selectedCustomer?.wallet || 0) > 0"
+            class="dp-card"
+            style="margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap"
+          >
+            <div>
+              <div style="font-size: 12.5px; font-weight: 600">
+                <i class="ti ti-wallet" style="color: var(--success)"></i> Store Credit Wallet
+              </div>
+              <div style="font-size: 11px; color: var(--text-muted)">
+                Balance: {{ c }}{{ state.selectedCustomer.wallet }}
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px">
+              <input
+                v-model.number="walUse"
+                type="number"
+                min="0"
+                :max="walMax"
+                class="form-control"
+                style="width: 84px"
+                @input="onWal"
+              />
+              <button class="btn btn-secondary btn-sm" @click="applyMaxWal">Max</button>
+            </div>
+          </div>
+
+          <div
+            class="dp-card"
+            style="margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap"
+          >
+            <div style="flex: 1; min-width: 160px">
+              <div style="font-size: 12.5px; font-weight: 600">
+                <i class="ti ti-ticket" style="color: var(--warning)"></i> Gift Card / Voucher
+              </div>
+              <div v-if="gcApplied" style="font-size: 11px; color: var(--success)">
+                Applied {{ gcApplied.code }}: -{{ c }}{{ gcAmt.toFixed(2) }} (Bal {{ c }}{{ gcApplied.balance }})
+              </div>
+              <div v-else style="font-size: 11px; color: var(--text-muted)">Enter GC-XXXX code to redeem</div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px">
+              <input
+                v-model="gcInput"
+                class="form-control"
+                placeholder="GC-XXXX-XXXX"
+                style="width: 126px"
+              />
+              <button v-if="!gcApplied" class="btn btn-secondary btn-sm" @click="applyGc">Apply</button>
+              <button v-else class="btn btn-secondary btn-sm" @click="clearGc">Remove</button>
+            </div>
+          </div>
+
           <div v-for="m in paymentModes" :key="m" style="display: flex; align-items: center; gap: 8px">
             <button
               class="btn btn-sm"
@@ -497,8 +661,23 @@
 
           <div v-if="editingItem.has_batch_no || editingItem.has_serial_no || itemForm.batch_no || itemForm.serial_no" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
             <div>
-              <label class="form-label">Batch No</label>
-              <input v-model="itemForm.batch_no" type="text" class="form-control" placeholder="Optional" />
+              <label class="form-label">Batch No (FEFO)</label>
+              <select
+                v-if="Array.isArray(editingItem.batches) && editingItem.batches.length"
+                v-model="itemForm.batch_no"
+                class="form-control"
+              >
+                <option value="">Auto FEFO</option>
+                <option
+                  v-for="b in productBatches(editingItem)"
+                  :key="b.batch_id"
+                  :value="b.batch_id"
+                  :disabled="batchDaysLeft(b.expiry_date) <= 0 || b.qty <= 0"
+                >
+                  {{ b.batch_id }} · Exp {{ b.expiry_date }} ({{ batchDaysLeft(b.expiry_date) <= 0 ? 'EXPIRED' : `${batchDaysLeft(b.expiry_date)}d` }}) · Qty {{ b.qty }}
+                </option>
+              </select>
+              <input v-else v-model="itemForm.batch_no" type="text" class="form-control" placeholder="Optional" />
             </div>
             <div>
               <label class="form-label">Serial No</label>
@@ -551,12 +730,102 @@
         </div>
       </div>
     </div>
+
+    <!-- Customer Display & Dynamic UPI QR Modal -->
+    <div v-if="custScreenOpen" class="modal-backdrop" @click.self="custScreenOpen = false">
+      <div class="modal-box" style="max-width: 560px">
+        <div class="modal-head">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <div class="kpi-icon" style="width: 32px; height: 32px; font-size: 16px; background: var(--accent-soft); color: var(--accent)">
+              <i class="ti ti-qrcode"></i>
+            </div>
+            <div>
+              <div style="font-weight: 700; font-size: 15px; line-height: 1.2">Customer Display &amp; Dynamic UPI QR</div>
+              <div style="font-size: 11.5px; color: var(--text-muted)">Live bill summary &amp; scan-to-pay UPI QR</div>
+            </div>
+          </div>
+          <button class="icon-btn" @click="custScreenOpen = false"><i class="ti ti-x"></i></button>
+        </div>
+        <div class="modal-body" style="display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center">
+          <div>
+            <div style="font-size: 12px; color: var(--text-muted)">{{ state.company || state.settings.company || 'VeloPOS' }}</div>
+            <div style="font-size: 28px; font-weight: 800; font-family: var(--font-mono); color: var(--accent); margin: 4px 0">
+              {{ c }}{{ Number(payableTotal || cartTotal).toFixed(2) }}
+            </div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 10px">
+              {{ cartCount }} item(s) · Tax {{ c }}{{ cartTax.toFixed(2) }}
+              <span v-if="cartPromo.amount > 0" style="color: var(--success)"> · Saved {{ c }}{{ cartPromo.amount.toFixed(0) }}</span>
+            </div>
+            <div style="max-height: 120px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; font-size: 12px; margin-bottom: 10px">
+              <div v-for="it in state.cart" :key="it.id" style="display: flex; justify-content: space-between; padding: 2px 0">
+                <span>{{ it.name }} × {{ it.qty }}</span>
+                <span style="font-family: var(--font-mono)">{{ c }}{{ (it.price * (1 - (it.discountPct || 0) / 100) * it.qty).toFixed(2) }}</span>
+              </div>
+            </div>
+            <div v-if="state.selectedCustomer" style="font-size: 12px; background: var(--bg-elevated); padding: 8px 10px; border-radius: var(--radius-sm)">
+              <div style="font-weight: 600">
+                {{ state.selectedCustomer.name }} · {{ resolveCustomerTier(state.selectedCustomer) }} Member
+              </div>
+              <div style="color: var(--success); margin-top: 2px">
+                Earning +{{
+                  Math.floor(cartTotal / 100) *
+                  (MEMBERSHIP_PLANS[resolveCustomerTier(state.selectedCustomer)] || MEMBERSHIP_PLANS.Silver).pointsPer100 *
+                  (state.loyaltyConfig.birthday2x && isBirthdayMonth(state.selectedCustomer) ? 2 : 1)
+                }} loyalty pts on this bill
+              </div>
+            </div>
+          </div>
+          <div style="background: #fff; padding: 14px; border-radius: 12px; text-align: center; color: #0f172a; border: 1px solid var(--border)">
+            <div
+              ref="upiQrEl"
+              style="width: 156px; height: 156px; margin: 0 auto; display: flex; align-items: center; justify-content: center"
+            ></div>
+            <div style="font-size: 12px; font-weight: 700; margin-top: 8px">{{ state.settings.upiId || 'velopos@upi' }}</div>
+            <div style="font-size: 11px; color: #64748b">
+              Exact Pay: {{ c }}{{ Number(payableTotal || cartTotal).toFixed(2) }}
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot" style="justify-content: space-between">
+          <div style="display: flex; align-items: center; gap: 6px">
+            <span style="font-size: 11.5px; color: var(--text-muted)">UPI ID:</span>
+            <input
+              v-model="state.settings.upiId"
+              class="form-control"
+              style="width: 160px; padding: 4px 8px; font-size: 12px"
+              @change="openCustScreen"
+            />
+          </div>
+          <div style="display: flex; gap: 8px">
+            <button class="btn btn-secondary btn-sm" @click="custScreenOpen = false">Close</button>
+            <button
+              class="btn btn-success btn-sm"
+              @click="custScreenOpen = false; openPaymentModal(); setSinglePayment('UPI')"
+            >
+              Mark Paid via UPI
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue'
-import { usePosStore } from '../stores/posStore'
+import {
+  usePosStore,
+  MEMBERSHIP_PLANS,
+  resolveCustomerTier,
+  applyMemberDiscount,
+  ensureQrLibrary,
+  sendWhatsAppReceipt,
+  findGiftCard,
+  isBirthdayMonth,
+  expirySummary,
+  productBatches,
+  batchDaysLeft,
+} from '../stores/posStore'
 import { printReceipt } from '../utils/receiptPrinter'
 import PagerBar from './PagerBar.vue'
 
@@ -568,6 +837,7 @@ const {
   cartCount,
   cartSubtotal,
   cartDiscount,
+  cartPromo,
   cartTax,
   cartTotal,
   todaySales,
@@ -613,17 +883,42 @@ function cartQty(id) {
 
 const showCustomerModal = ref(false)
 const custFilter = ref('')
+const custPage = ref(1)
 const creatingCust = ref(false)
 const quickCust = reactive({ name: '', phone: '', group: 'Retail' })
 const filteredCustomers = computed(() => {
-  const q = custFilter.value.toLowerCase()
-  return state.customers.filter((cu) => cu.name.toLowerCase().includes(q) || cu.phone.includes(q))
+  const q = custFilter.value.trim().toLowerCase()
+  return state.customers.filter((cu) =>
+    String(cu.name || '').toLowerCase().includes(q) ||
+    String(cu.phone || '').includes(q)
+  )
 })
+const pagedCustomers = computed(() => {
+  const start = (custPage.value - 1) * 20
+  return filteredCustomers.value.slice(start, start + 20)
+})
+watch(custFilter, () => {
+  custPage.value = 1
+})
+watch(filteredCustomers, () => {
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.value.length / 20))
+  if (custPage.value > totalPages) custPage.value = totalPages
+})
+watch(() => state.selectedCustomer, (newCust) => {
+  if (newCust) {
+    const tier = resolveCustomerTier(newCust)
+    toast(`Customer switched to ${newCust.name} (${tier})`, 'ok')
+  }
+})
+
 function selectCustomer(cust) {
   state.selectedCustomer = cust
   showCustomerModal.value = false
   creatingCust.value = false
-  toast(`Customer set to ${cust.name}`)
+  applyMemberDiscount(cust)
+  const tier = resolveCustomerTier(cust)
+  const plan = MEMBERSHIP_PLANS[tier]
+  toast(`${cust.name} selected (${tier} · ${plan.discountPct}% member disc)`, 'ok')
 }
 
 async function createQuickCustomer() {
@@ -784,8 +1079,36 @@ function openItemEditor(item) {
 }
 function saveItemEdit() {
   if (!editingItem.value) return
+  if (itemForm.batch_no && Array.isArray(editingItem.value.batches)) {
+    const mb = editingItem.value.batches.find((b) => b.batch_id === itemForm.batch_no)
+    if (mb && batchDaysLeft(mb.expiry_date) <= 0) {
+      toast(`Cannot select expired batch ${itemForm.batch_no} (expired ${mb.expiry_date})`, 'err')
+      return
+    }
+  }
   updateCartItem(editingItem.value.id, { ...itemForm })
   editingItem.value = null
+}
+
+const cpnCode = ref('')
+function applyCpn() {
+  const code = cpnCode.value.trim().toUpperCase()
+  if (!code) return
+  const found = (state.coupons || []).find((cu) => cu.code.toUpperCase() === code && cu.active)
+  if (!found) {
+    toast(`Invalid or inactive coupon "${code}"`, 'warn')
+    return
+  }
+  if (cartSubtotal.value < Number(found.minSpend || 0)) {
+    toast(`Coupon ${found.code} requires min order ${c.value}${found.minSpend}`, 'warn')
+    return
+  }
+  state.appliedCoupon = found
+  cpnCode.value = ''
+  toast(`Coupon ${found.code} applied!`, 'ok')
+}
+function clearCpn() {
+  state.appliedCoupon = null
 }
 function deleteEditingItem() {
   if (!editingItem.value) return
@@ -795,13 +1118,23 @@ function deleteEditingItem() {
 
 const showPayModal = ref(false)
 const loyaltyPtsToRedeem = ref(0)
+const walUse = ref(0)
+const gcInput = ref('')
+const gcApplied = ref(null)
 const maxRedeemablePts = computed(() =>
   Math.min(state.selectedCustomer?.loyalty || 0, Math.floor(cartTotal.value))
 )
 const redeemedPts = computed(() =>
   Math.max(0, Math.min(maxRedeemablePts.value, Math.floor(Number(loyaltyPtsToRedeem.value) || 0)))
 )
-const payableTotal = computed(() => Math.max(0, cartTotal.value - redeemedPts.value))
+const walMax = computed(() =>
+  Math.min(Number(state.selectedCustomer?.wallet || 0), Math.max(0, cartTotal.value - redeemedPts.value))
+)
+const walAmt = computed(() => Math.max(0, Math.min(walMax.value, Number(walUse.value) || 0)))
+const gcAmt = computed(() =>
+  gcApplied.value ? Math.min(gcApplied.value.balance, Math.max(0, cartTotal.value - redeemedPts.value - walAmt.value)) : 0
+)
+const payableTotal = computed(() => Math.max(0, cartTotal.value - redeemedPts.value - walAmt.value - gcAmt.value))
 
 const paymentModes = computed(() =>
   state.settings.creditPayment ? ['Cash', 'Card', 'UPI', 'Credit'] : ['Cash', 'Card', 'UPI']
@@ -819,6 +1152,9 @@ const splitChangeDue = computed(() => Math.max(0, totalPaid.value - payableTotal
 
 function openPaymentModal() {
   loyaltyPtsToRedeem.value = 0
+  walUse.value = 0
+  gcInput.value = ''
+  gcApplied.value = null
   payAmounts.Cash = cartTotal.value
   payAmounts.Card = 0
   payAmounts.UPI = 0
@@ -834,6 +1170,34 @@ function onLoyaltyChange() {
 
 function applyMaxLoyalty() {
   loyaltyPtsToRedeem.value = maxRedeemablePts.value
+  setSinglePayment('Cash')
+}
+
+function onWal() {
+  if (walUse.value > walMax.value) walUse.value = walMax.value
+  if (walUse.value < 0) walUse.value = 0
+  setSinglePayment('Cash')
+}
+
+function applyMaxWal() {
+  walUse.value = walMax.value
+  setSinglePayment('Cash')
+}
+
+function applyGc() {
+  const found = findGiftCard(gcInput.value)
+  if (!found) {
+    toast('Invalid or empty gift card code', 'warn')
+    return
+  }
+  gcApplied.value = found
+  setSinglePayment('Cash')
+  toast(`Gift card ${found.code} applied (₹${found.balance} available)`, 'ok')
+}
+
+function clearGc() {
+  gcApplied.value = null
+  gcInput.value = ''
   setSinglePayment('Cash')
 }
 
@@ -864,6 +1228,9 @@ async function confirmPayment() {
     payments: buildPaymentsPayload(),
     loyaltyPoints: redeemedPts.value,
     loyaltyAmount: redeemedPts.value,
+    walletAmount: walAmt.value,
+    giftCardCode: gcApplied.value ? gcApplied.value.code : '',
+    giftCardAmount: gcAmt.value,
   })
   showPayModal.value = false
   if (created && state.settings.autoPrint) {
@@ -876,8 +1243,38 @@ async function saveDraftOrder() {
     payments: buildPaymentsPayload(),
     loyaltyPoints: redeemedPts.value,
     loyaltyAmount: redeemedPts.value,
+    walletAmount: walAmt.value,
+    giftCardCode: gcApplied.value ? gcApplied.value.code : '',
+    giftCardAmount: gcAmt.value,
     saveAsDraft: true,
   })
   showPayModal.value = false
+}
+
+const custScreenOpen = ref(false)
+const upiQrEl = ref(null)
+const upiPayUrl = computed(() => {
+  const pa = encodeURIComponent(state.settings.upiId || 'velopos@upi')
+  const pn = encodeURIComponent(state.settings.company || 'VeloPOS')
+  const am = Number(payableTotal.value || cartTotal.value || 0).toFixed(2)
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=VeloPOS-Bill`
+})
+
+async function openCustScreen() {
+  custScreenOpen.value = true
+  await nextTick()
+  if (!upiQrEl.value) return
+  upiQrEl.value.innerHTML = ''
+  try {
+    await ensureQrLibrary()
+    new window.QRCode(upiQrEl.value, {
+      text: upiPayUrl.value,
+      width: 156,
+      height: 156,
+      correctLevel: window.QRCode.CorrectLevel.M,
+    })
+  } catch {
+    upiQrEl.value.textContent = state.settings.upiId || 'velopos@upi'
+  }
 }
 </script>

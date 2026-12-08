@@ -88,6 +88,10 @@
               <span>Refund Amount (incl. GST)</span>
               <span style="color: var(--warning)">{{ c }}{{ calcTotal(targetOrder).toFixed(2) }}</span>
             </div>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer">
+              <input v-model="toWallet" type="checkbox" />
+              Refund directly to Customer Store Credit Wallet
+            </label>
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px">
               <button class="btn btn-secondary" @click="selectedInvId = ''">Reset</button>
               <button class="btn btn-primary" @click="submitReturn">
@@ -142,7 +146,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="ro in returnOrders" :key="ro.id">
+          <tr v-for="ro in pagedReturns" :key="ro.id">
             <td style="font-family: var(--font-mono); font-weight: 600; color: var(--accent)">{{ ro.id }}</td>
             <td style="font-weight: 500">{{ ro.cust }}</td>
             <td style="color: var(--text-muted)">{{ ro.time }}</td>
@@ -158,17 +162,26 @@
         </tbody>
       </table>
     </div>
+    <PagerBar v-model="retPage" :total="returnOrders.length" :page-size="12" />
   </div>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue'
-import { usePosStore } from '../stores/posStore'
+import PagerBar from './PagerBar.vue'
+import { usePosStore, creditWallet } from '../stores/posStore'
+
+const retPage = ref(1)
+const pagedReturns = computed(() => {
+  const start = (retPage.value - 1) * 12
+  return returnOrders.value.slice(start, start + 12)
+})
 
 const { state, toast, returnInvoiceInErp } = usePosStore()
 const c = computed(() => state.settings.currency)
 const selectedInvId = ref('')
 const reason = ref('Damaged / Defective')
+const toWallet = ref(false)
 
 const paidOrders = computed(() => state.orders.filter((o) => o.status === 'Paid'))
 const returnOrders = computed(() => state.orders.filter((o) => o.status === 'Return'))
@@ -196,7 +209,13 @@ async function submitReturn() {
   try {
     await returnInvoiceInErp(targetOrder.value.id, reason.value)
     targetOrder.value.status = 'Return'
-    toast(`Credit Note issued in ERPNext for ${targetOrder.value.id} (${reason.value})`, 'ok')
+    const refundAmt = calcTotal(targetOrder.value)
+    if (toWallet.value) {
+      creditWallet(targetOrder.value.cust, refundAmt)
+      toast(`Credited ${c.value}${refundAmt.toFixed(2)} to ${targetOrder.value.cust}'s Store Credit Wallet`, 'ok')
+    } else {
+      toast(`Credit Note issued in ERPNext for ${targetOrder.value.id} (${reason.value})`, 'ok')
+    }
     selectedInvId.value = ''
   } catch (e) {
     toast(`Credit Note failed: ${e.message}`, 'err')

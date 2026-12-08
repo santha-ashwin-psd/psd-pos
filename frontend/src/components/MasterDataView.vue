@@ -155,6 +155,9 @@
         <button class="btn btn-secondary btn-sm" @click="openBulkImport('items')">
           <i class="ti ti-upload"></i> Bulk Import
         </button>
+        <button class="btn btn-secondary btn-sm" @click="openPoModal">
+          <i class="ti ti-truck-delivery"></i> Auto-Reorder PO ({{ state.products.filter((p) => p.stock <= p.reorder).length }})
+        </button>
         <button class="btn btn-primary btn-sm" @click="newItem.cat = state.itemGroups[0] || ''; showNewItemModal = true">
           <i class="ti ti-plus"></i> Add Item
         </button>
@@ -800,6 +803,68 @@
       </div>
     </div>
   </div>
+
+  <!-- Low-Stock Auto-Reorder & Supplier PO Draft Modal -->
+  <div v-if="poOpen" class="modal-backdrop" @click.self="poOpen = false">
+    <div class="modal-box" style="max-width: 640px">
+      <div class="modal-head">
+        <div>
+          <div style="font-weight: 700; font-size: 15px">Low-Stock Auto-Reorder &amp; Supplier PO Draft</div>
+          <div style="font-size: 11.5px; color: var(--text-muted)">
+            Suggested order quantities for items at or below reorder threshold
+          </div>
+        </div>
+        <button class="icon-btn" @click="poOpen = false"><i class="ti ti-x"></i></button>
+      </div>
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px">
+        <div>
+          <label class="form-label">Supplier Name</label>
+          <input v-model="poSupplier" class="form-control" />
+        </div>
+        <div v-if="poDraft.length" class="card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Stock / Min</th>
+                <th>Order Qty</th>
+                <th style="text-align: right">Est. Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in poDraft" :key="row.id">
+                <td>
+                  <div style="font-weight: 600">{{ row.name }}</div>
+                  <div style="font-size: 11px; color: var(--text-muted)">{{ row.item_code }}</div>
+                </td>
+                <td style="color: var(--warning); font-family: var(--font-mono)">{{ row.stock }} / {{ row.reorder }}</td>
+                <td>
+                  <input v-model.number="row.orderQty" type="number" min="0" class="form-control" style="width: 82px" />
+                </td>
+                <td style="text-align: right; font-family: var(--font-mono); font-weight: 600">
+                  {{ c }}{{ (row.orderQty * row.unitCost).toFixed(0) }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else style="padding: 20px; text-align: center; color: var(--text-muted)">
+          All inventory items are well stocked above their reorder threshold.
+        </div>
+      </div>
+      <div class="modal-foot" style="justify-content: space-between">
+        <button class="btn btn-secondary btn-sm" @click="exportPoCsv">
+          <i class="ti ti-download"></i> Export PO CSV
+        </button>
+        <div style="display: flex; gap: 8px">
+          <button class="btn btn-secondary" @click="poOpen = false">Close</button>
+          <button v-if="poDraft.length" class="btn btn-success" @click="receivePoStock">
+            <i class="ti ti-check"></i> Receive &amp; Restock
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script setup>
@@ -1187,5 +1252,56 @@ async function runBulkImport() {
   } finally {
     bulkImporting.value = false
   }
+}
+
+const poOpen = ref(false)
+const poSupplier = ref('Primary Wholesale Supplier')
+const poDraft = ref([])
+
+function openPoModal() {
+  poDraft.value = state.products
+    .filter((p) => p.stock <= p.reorder)
+    .map((p) => ({
+      id: p.id,
+      item_code: p.item_code,
+      name: p.name,
+      stock: p.stock,
+      reorder: p.reorder,
+      unitCost: Math.round(p.price * 0.72),
+      orderQty: Math.max(10, p.reorder * 3 - p.stock),
+    }))
+  poOpen.value = true
+}
+
+function exportPoCsv() {
+  if (!poDraft.value.length) {
+    toast('No low-stock items to reorder', 'info')
+    return
+  }
+  const rows = [['Supplier', 'SKU', 'Item', 'Current Stock', 'Order Qty', 'Est Unit Cost', 'Line Total']]
+  for (const r of poDraft.value) {
+    if (r.orderQty > 0) {
+      rows.push([poSupplier.value, r.item_code, r.name, r.stock, r.orderQty, r.unitCost, (r.orderQty * r.unitCost).toFixed(2)])
+    }
+  }
+  const csv = rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n')
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+  a.download = 'velopos-supplier-po-draft.csv'
+  a.click()
+  toast('Exported Supplier PO Draft CSV', 'ok')
+}
+
+function receivePoStock() {
+  let cnt = 0
+  for (const r of poDraft.value) {
+    const prod = state.products.find((p) => p.id === r.id)
+    if (prod && r.orderQty > 0) {
+      prod.stock += Number(r.orderQty)
+      cnt++
+    }
+  }
+  poOpen.value = false
+  toast(`Restocked ${cnt} low-stock item(s) from ${poSupplier.value}`, 'ok')
 }
 </script>

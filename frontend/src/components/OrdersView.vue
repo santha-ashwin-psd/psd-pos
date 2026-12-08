@@ -181,6 +181,9 @@
           <button class="btn btn-primary btn-sm" style="flex: 1" @click="printOrderReceipt(selectedOrder)">
             <i class="ti ti-printer"></i> Print Receipt
           </button>
+          <button class="btn btn-success btn-sm" @click="sendWhatsAppReceipt(selectedOrder)">
+            <i class="ti ti-brand-whatsapp"></i> WhatsApp
+          </button>
           <button
             v-if="selectedOrder.status === 'Paid' && state.permissions.can_returns"
             class="btn btn-secondary btn-sm"
@@ -210,7 +213,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
-import { usePosStore } from '../stores/posStore'
+import { usePosStore, sendWhatsAppReceipt } from '../stores/posStore'
 import { printReceipt } from '../utils/receiptPrinter'
 import PagerBar from './PagerBar.vue'
 

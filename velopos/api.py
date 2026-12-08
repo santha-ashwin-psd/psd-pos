@@ -260,12 +260,17 @@ def get_pos_bootstrap():
             except Exception:
                 redeemed_map = {}
 
+        cust_fields = ["name", "customer_name", "customer_group", "mobile_no", "loyalty_program"]
+        for cf in ("custom_loyalty_card_no", "custom_membership_type", "custom_card_status"):
+            if frappe.db.has_column("Customer", cf):
+                cust_fields.append(cf)
+
         raw_custs = frappe.get_all(
             "Customer",
             filters={"disabled": 0},
-            fields=["name", "customer_name", "customer_group", "mobile_no", "loyalty_program"],
+            fields=cust_fields,
             order_by="customer_name asc",
-            limit_page_length=100,
+            limit_page_length=200,
         )
         for cu in raw_custs:
             cname = cu.customer_name or cu.name
@@ -298,6 +303,9 @@ def get_pos_bootstrap():
                     "loyalty": loyalty_pts,
                     "last": str(stat.get("last_dt") or "—"),
                     "initials": c_initials,
+                    "custom_loyalty_card_no": cu.get("custom_loyalty_card_no") or "",
+                    "custom_membership_type": cu.get("custom_membership_type") or "Silver",
+                    "custom_card_status": cu.get("custom_card_status") or "",
                 }
             )
 
@@ -486,6 +494,74 @@ def get_pos_bootstrap():
         for u in raw_users
     ]
 
+    lp_data = None
+    if company and frappe.db.exists("DocType", "Loyalty Program"):
+        lp_name = frappe.db.get_value("Loyalty Program", {"company": company}, "name")
+        if lp_name:
+            lp_doc = frappe.get_doc("Loyalty Program", lp_name)
+            lp_data = {
+                "name": lp_doc.name,
+                "conversion_factor": float(lp_doc.conversion_factor or 1),
+                "collection_rules": [
+                    {
+                        "tier_name": r.tier_name,
+                        "min_spent": float(r.min_spent or 0),
+                        "collection_factor": float(r.collection_factor or 100),
+                    }
+                    for r in (lp_doc.collection_rules or [])
+                ],
+            }
+
+    erp_suppliers = []
+    if frappe.db.exists("DocType", "Supplier"):
+        sup_rows = frappe.get_all(
+            "Supplier",
+            filters={"disabled": 0},
+            fields=["name", "supplier_name", "supplier_group", "mobile_no", "tax_id"],
+            order_by="modified desc",
+            limit_page_length=200,
+        )
+        for s in sup_rows:
+            erp_suppliers.append({
+                "id": s.name,
+                "name": s.supplier_name or s.name,
+                "contact": "",
+                "phone": s.mobile_no or "",
+                "gstin": s.tax_id or "",
+                "terms": s.supplier_group or "Standard",
+                "orders": 0,
+            })
+
+    erp_pos = []
+    if frappe.db.exists("DocType", "Purchase Order"):
+        po_rows = frappe.get_all(
+            "Purchase Order",
+            filters={"docstatus": ["<", 2]},
+            fields=["name", "supplier", "transaction_date", "grand_total", "status", "per_received"],
+            order_by="modified desc",
+            limit_page_length=100,
+        )
+        for p in po_rows:
+            first_item = frappe.db.get_value(
+                "Purchase Order Item",
+                {"parent": p.name},
+                ["item_code", "item_name", "qty", "rate"],
+                as_dict=True,
+            ) or {}
+            is_received = float(p.per_received or 0) >= 100 or p.status in ("Completed", "To Bill")
+            erp_pos.append({
+                "id": p.name,
+                "date": str(p.transaction_date or ""),
+                "supplier": p.supplier,
+                "item_code": first_item.get("item_code") or "",
+                "item_name": first_item.get("item_name") or first_item.get("item_code") or "",
+                "qty": float(first_item.get("qty") or 0),
+                "unit_cost": float(first_item.get("rate") or 0),
+                "total": float(p.grand_total or 0),
+                "status": "Received" if is_received else "Pending",
+                "received_date": str(p.transaction_date or "") if is_received else "",
+            })
+
     return {
         "user": {"name": full_name, "role": pos_role, "user_id": user_id, "initials": initials},
         "pos_role": pos_role,
@@ -511,6 +587,9 @@ def get_pos_bootstrap():
         "invoices": invoices,
         "opening_entries": opening_entries,
         "closing_entries": closing_entries,
+        "loyalty_program": lp_data,
+        "suppliers": erp_suppliers,
+        "purchase_orders": erp_pos,
     }
 
 
@@ -540,6 +619,90 @@ def create_customer(name, phone="", group="Retail"):
     doc = frappe.get_doc(doc_data)
     doc.insert(ignore_permissions=False)
     return {"name": doc.customer_name, "customer_id": doc.name, "phone": phone or "—", "group": cust_group}
+
+
+def _ensure_loyalty_card_fields():
+    """Ensure the three loyalty card Custom Fields exist on Customer."""
+    fields = [
+        ("custom_loyalty_card_no", "Loyalty Card No", "Data", None),
+        ("custom_membership_type", "Membership Level", "Select", "Silver\nGold\nPlatinum"),
+        ("custom_card_status", "Card Status", "Select", "Active\nInactive"),
+    ]
+    created = False
+    for fieldname, label, fieldtype, options in fields:
+        if frappe.db.exists("Custom Field", {"dt": "Customer", "fieldname": fieldname}):
+            continue
+        cf = frappe.get_doc(
+            {
+                "doctype": "Custom Field",
+                "dt": "Customer",
+                "fieldname": fieldname,
+                "label": label,
+                "fieldtype": fieldtype,
+                "options": options or "",
+                "insert_after": "loyalty_program",
+            }
+        )
+        cf.insert(ignore_permissions=True)
+        created = True
+    if created:
+        frappe.clear_cache(doctype="Customer")
+
+
+@frappe.whitelist()
+def get_loyalty_customers():
+    """Return active customers with loyalty card fields for the Loyalty Membership modal."""
+    if frappe.session.user == "Guest":
+        frappe.throw("Please log in to view customers.", frappe.PermissionError)
+    cust_fields = ["name", "customer_name", "mobile_no", "customer_group"]
+    for cf in ("custom_loyalty_card_no", "custom_membership_type", "custom_card_status"):
+        if frappe.db.has_column("Customer", cf):
+            cust_fields.append(cf)
+    rows = frappe.get_all(
+        "Customer",
+        filters={"disabled": 0},
+        fields=cust_fields,
+        order_by="customer_name asc",
+        limit_page_length=500,
+    )
+    for r in rows:
+        r["custom_loyalty_card_no"] = r.get("custom_loyalty_card_no") or ""
+        r["custom_membership_type"] = r.get("custom_membership_type") or "Silver"
+        r["custom_card_status"] = r.get("custom_card_status") or ""
+    return rows
+
+
+@frappe.whitelist()
+def save_loyalty_card(customer, card_no, membership_type="Silver", card_status="Active"):
+    """Save loyalty card details onto an ERPNext Customer record."""
+    if frappe.session.user == "Guest":
+        frappe.throw("Please log in to issue a loyalty card.", frappe.PermissionError)
+    if not customer or not frappe.db.exists("Customer", customer):
+        frappe.throw(f"Customer '{customer}' not found.", frappe.DoesNotExistError)
+
+    _ensure_loyalty_card_fields()
+    existing_card = frappe.db.get_value("Customer", customer, "custom_loyalty_card_no")
+    final_card = existing_card or card_no
+    level = membership_type if membership_type in ("Silver", "Gold", "Platinum") else "Silver"
+    status = card_status or "Active"
+    frappe.db.set_value(
+        "Customer",
+        customer,
+        {
+            "custom_loyalty_card_no": final_card,
+            "custom_membership_type": level,
+            "custom_card_status": status,
+        },
+        update_modified=True,
+    )
+    frappe.db.commit()
+    return {
+        "name": customer,
+        "custom_loyalty_card_no": final_card,
+        "custom_membership_type": level,
+        "custom_card_status": status,
+        "updated_only": bool(existing_card),
+    }
 
 
 @frappe.whitelist()
@@ -1016,6 +1179,11 @@ def create_pos_invoice(order):
     doc.calculate_taxes_and_totals()
     if doc.loyalty_program and frappe.db.get_value("Loyalty Program", doc.loyalty_program, "company") != doc.company:
         doc.loyalty_program = cust_lp or ""
+    if order.get("status") != "Draft" and doc.payments:
+        target_total = float(doc.rounded_total or doc.grand_total or 0)
+        if float(doc.paid_amount or 0) < target_total:
+            doc.payments[0].amount = float(doc.payments[0].amount or 0) + (target_total - float(doc.paid_amount or 0))
+            doc.calculate_taxes_and_totals()
     doc.insert(ignore_permissions=False)
     if order.get("status") != "Draft":
         doc.submit()
@@ -1028,10 +1196,19 @@ def create_pos_invoice(order):
             redeemed_map[customer_id] = int(redeemed_map.get(customer_id, 0)) + loyalty_pts
             frappe.db.set_default("velopos_loyalty_redeemed", json.dumps(redeemed_map))
 
+    erp_pts = None
+    if doc.docstatus == 1 and customer_id and frappe.db.exists("DocType", "Loyalty Point Entry"):
+        pts_row = frappe.db.sql(
+            "SELECT COALESCE(SUM(loyalty_points), 0) FROM `tabLoyalty Point Entry` WHERE customer = %s",
+            customer_id,
+        )
+        erp_pts = int(pts_row[0][0]) if pts_row else 0
+
     return {
         "status": "ok",
         "invoice": doc.name,
         "docstatus": doc.docstatus,
+        "loyalty_points": erp_pts,
     }
 
 
@@ -1545,3 +1722,83 @@ def create_pos_closing_entry(closing_amount=0):
             "status": closing_doc.status or "Submitted",
         },
     }
+
+
+@frappe.whitelist()
+def create_supplier(name, phone="", gstin="", supplier_group=""):
+    if not name:
+        frappe.throw("Supplier name is required")
+    doc_dict = {
+        "doctype": "Supplier",
+        "supplier_name": name,
+        "supplier_group": supplier_group or frappe.db.get_single_value("Buying Settings", "supplier_group") or "All Supplier Groups",
+    }
+    if phone:
+        doc_dict["mobile_no"] = phone
+    if gstin:
+        doc_dict["tax_id"] = gstin
+    doc = frappe.get_doc(doc_dict)
+    doc.insert(ignore_permissions=False)
+    return {
+        "status": "ok",
+        "supplier": {
+            "id": doc.name,
+            "name": doc.supplier_name or doc.name,
+            "contact": "",
+            "phone": doc.mobile_no or "",
+            "gstin": doc.tax_id or "",
+            "terms": doc.supplier_group or "Standard",
+            "orders": 0,
+        },
+    }
+
+
+@frappe.whitelist()
+def create_purchase_order(supplier, item_code, qty=1, rate=0):
+    if not supplier or not item_code:
+        frappe.throw("Supplier and Item are required")
+    company = _get_default_company()
+    warehouse = frappe.db.get_value("POS Profile", {"company": company, "disabled": 0}, "warehouse") or frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name")
+    today = frappe.utils.today()
+    doc = frappe.get_doc({
+        "doctype": "Purchase Order",
+        "supplier": supplier,
+        "company": company,
+        "transaction_date": today,
+        "schedule_date": today,
+        "items": [{
+            "item_code": item_code,
+            "qty": float(qty or 1),
+            "rate": float(rate or 0),
+            "schedule_date": today,
+            **({"warehouse": warehouse} if warehouse else {}),
+        }],
+    })
+    doc.insert(ignore_permissions=False)
+    doc.submit()
+    item_name = frappe.db.get_value("Item", item_code, "item_name") or item_code
+    return {
+        "status": "ok",
+        "po": {
+            "id": doc.name,
+            "date": str(doc.transaction_date),
+            "supplier": doc.supplier,
+            "item_code": item_code,
+            "item_name": item_name,
+            "qty": float(qty or 1),
+            "unit_cost": float(rate or 0),
+            "total": float(doc.grand_total or 0),
+            "status": "Pending",
+        },
+    }
+
+
+@frappe.whitelist()
+def receive_purchase_order(po_name):
+    if not po_name:
+        frappe.throw("Purchase Order name is required")
+    from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_receipt
+    pr = make_purchase_receipt(po_name)
+    pr.insert(ignore_permissions=False)
+    pr.submit()
+    return {"status": "ok", "purchase_receipt": pr.name}

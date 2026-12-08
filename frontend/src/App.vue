@@ -70,6 +70,10 @@
             <i class="ti ti-users nav-icon"></i>
             Customers
           </button>
+          <button class="nav-item" :class="{ active: state.activePage === 'loyalty' }" @click="goPage('loyalty')">
+            <i class="ti ti-crown nav-icon"></i>
+            Loyalty &amp; Rewards
+          </button>
           <button
             v-if="state.permissions.can_inventory"
             class="nav-item"
@@ -79,6 +83,16 @@
             <i class="ti ti-box nav-icon"></i>
             Inventory & Items
             <span v-if="lowStockCount" class="nav-badge warn">{{ lowStockCount }}</span>
+          </button>
+          <button
+            v-if="state.permissions.can_inventory"
+            class="nav-item"
+            :class="{ active: state.activePage === 'purchases' }"
+            @click="goPage('purchases')"
+          >
+            <i class="ti ti-truck-delivery nav-icon"></i>
+            Suppliers &amp; Purchases
+            <span v-if="pendingPurchaseCount" class="nav-badge warn">{{ pendingPurchaseCount }}</span>
           </button>
           <button
             v-if="state.permissions.can_profiles"
@@ -202,6 +216,7 @@
             <i :class="state.sessionOpen ? 'ti ti-circle-check' : 'ti ti-lock'"></i>
             {{ state.sessionOpen ? 'Session Open' : 'Session Closed' }}
           </button>
+
         </div>
       </header>
 
@@ -213,6 +228,8 @@
       <DailyClosingView v-else-if="state.activePage === 'daily'" mode="daily" />
       <DailyClosingView v-else-if="state.activePage === 'opening'" mode="opening" />
       <DailyClosingView v-else-if="state.activePage === 'closing'" mode="closing" />
+      <LoyaltyHubView v-else-if="state.activePage === 'loyalty'" />
+      <PurchasesView v-else-if="state.activePage === 'purchases'" />
       <AccessControlView v-else-if="state.activePage === 'access'" />
       <MasterDataView v-else :section="state.activePage" />
     </div>
@@ -357,7 +374,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { usePosStore, THEMES } from './stores/posStore'
+import { usePosStore, THEMES, syncOfflineQueue } from './stores/posStore'
 import DashboardView from './components/DashboardView.vue'
 import PosTerminal from './components/PosTerminal.vue'
 import OrdersView from './components/OrdersView.vue'
@@ -365,7 +382,9 @@ import ReturnsView from './components/ReturnsView.vue'
 import DailyClosingView from './components/DailyClosingView.vue'
 import AccessControlView from './components/AccessControlView.vue'
 import MasterDataView from './components/MasterDataView.vue'
+import LoyaltyHubView from './components/LoyaltyHubView.vue'
 import LoyaltyCardModal from './components/LoyaltyCardModal.vue'
+import PurchasesView from './components/PurchasesView.vue'
 
 const { state, cartCount, lowStockCount, setTheme, resumeHeldOrder, loadFromFrappe, toast } = usePosStore()
 
@@ -375,6 +394,7 @@ const themeMenuOpen = ref(false)
 const showHoldModal = ref(false)
 const showSessionModal = ref(false)
 const showCashierModal = ref(false)
+const pendingPurchaseCount = computed(() => state.purchaseOrders.filter((p) => p.status === 'Ordered').length)
 
 const PAGE_META = {
   dashboard: { title: 'Dashboard', bread: 'Overview › POS Dashboard' },
@@ -385,7 +405,9 @@ const PAGE_META = {
   opening: { title: 'POS Opening Entry', bread: 'Shift & Reports › Shift Open' },
   closing: { title: 'POS Closing Entry', bread: 'Shift & Reports › Shift Close' },
   customers: { title: 'Customers', bread: 'Master Data › Customers' },
+  loyalty: { title: 'Loyalty & Rewards', bread: 'Loyalty › Gift Cards, Offers & Analytics' },
   inventory: { title: 'Inventory & Items', bread: 'Master Data › Stock Lookup' },
+  purchases: { title: 'Suppliers & Purchases', bread: 'Procurement › Suppliers, POs & GRN' },
   profiles: { title: 'POS Profiles', bread: 'Configuration › POS Profiles' },
   settings: { title: 'POS Settings', bread: 'Configuration › Settings' },
   access: { title: 'Access Control', bread: 'Security › Role & Permission Management' },
@@ -433,6 +455,11 @@ function toggleSession() {
   toast(state.sessionOpen ? 'POS Session opened' : 'POS Session closed', state.sessionOpen ? 'ok' : 'warn')
 }
 
+function toggleOfflineMode() {
+  state.offlineSimulated = !state.offlineSimulated
+  toast(state.offlineSimulated ? 'Offline Billing Mode ON — bills will queue locally' : 'Back Online — ready to sync', state.offlineSimulated ? 'warn' : 'ok')
+}
+
 async function logoutUser() {
   try {
     await fetch('/api/method/logout', {
@@ -443,6 +470,10 @@ async function logoutUser() {
     // proceed to login redirect even if request fails
   }
   window.location.href = '/login?redirect-to=/velopos'
+}
+
+async function syncOfflineInvoices() {
+  await syncOfflineQueue()
 }
 
 onMounted(() => {

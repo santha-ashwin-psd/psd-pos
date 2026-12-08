@@ -64,7 +64,8 @@
 
     <!-- Recent Orders & Payment Breakdown -->
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px">
-      <div class="card">
+      <div style="display: flex; flex-direction: column; gap: 16px">
+        <div class="card">
         <div class="card-head">
           <span style="font-weight: 700">Recent Invoices</span>
           <button class="btn btn-secondary btn-sm" @click="state.activePage = 'orders'">View All</button>
@@ -98,13 +99,85 @@
             </tr>
           </tbody>
         </table>
+        </div>
+
+        <div v-if="state.permissions.can_reports" class="card">
+          <div class="card-head">
+            <span style="font-weight: 700"><i class="ti ti-chart-bar"></i> Hourly Sales ({{ dateLabel }})</span>
+            <div style="position: relative; display: inline-flex">
+              <button type="button" class="icon-btn" style="width: 26px; height: 26px; font-size: 13px" :title="`Filter by date (${dateLabel})`" @click="$refs.hourDateInput.showPicker?.() || $refs.hourDateInput.click()">
+                <i class="ti ti-filter"></i>
+              </button>
+              <input ref="hourDateInput" v-model="selectedDate" type="date" style="position: absolute; left: -240px; top: 100%; opacity: 0; width: 1px; height: 1px; pointer-events: none" />
+            </div>
+          </div>
+          <div class="card-body" style="min-height: 215px; display: flex; flex-direction: column; justify-content: center">
+            <div v-if="!hourlyData.length" style="text-align: center; padding: 28px; color: var(--text-muted)">
+              No paid invoices yet today.
+            </div>
+            <div v-else class="hour-chart">
+              <div
+                v-for="bar in hourlyData"
+                :key="bar.label"
+                class="hour-bar-wrap"
+                :title="`${bar.label}: ${c}${bar.val.toFixed(2)}`"
+              >
+                <div class="hour-bar" :style="{ height: Math.max(6, (bar.val / maxHour) * 125) + 'px' }"></div>
+                <div class="hour-lbl">{{ bar.label }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span style="font-weight: 700"><i class="ti ti-cash-register"></i> Shift & Cash Drawer</span>
+            <span class="badge" :class="state.sessionOpen ? 'badge-ok' : 'badge-danger'">
+              {{ state.sessionOpen ? 'Shift Open' : 'Shift Closed' }}
+            </span>
+          </div>
+          <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
+            <div class="dp-row"><span>Active Counter</span><b>{{ activeCounter }}</b></div>
+            <div class="dp-row"><span>Opening Float</span><b style="font-family: var(--font-mono)">{{ c }}{{ openingFloat.toFixed(2) }}</b></div>
+            <div class="dp-row"><span>Cash Sales Today</span><b style="font-family: var(--font-mono)">{{ c }}{{ (payBreakdown.Cash || 0).toFixed(2) }}</b></div>
+            <div class="dp-row">
+              <span>Expected Cash in Drawer</span>
+              <b style="font-family: var(--font-mono); color: var(--success)">{{ c }}{{ (openingFloat + (payBreakdown.Cash || 0)).toFixed(2) }}</b>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="flex: 1">
+          <div class="card-head">
+            <span style="font-weight: 700"><i class="ti ti-bolt"></i> Quick Actions</span>
+          </div>
+          <div class="card-body" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+            <button class="btn btn-primary" @click="state.activePage = 'pos'">
+              <i class="ti ti-shopping-cart"></i> New Sale
+            </button>
+            <button class="btn btn-secondary" @click="state.activePage = 'orders'">
+              <i class="ti ti-receipt"></i> Invoices
+            </button>
+            <button class="btn btn-secondary" @click="state.activePage = 'inventory'">
+              <i class="ti ti-packages"></i> Inventory
+            </button>
+            <button class="btn btn-secondary" @click="state.activePage = 'closing'">
+              <i class="ti ti-lock-check"></i> Daily Closing
+            </button>
+          </div>
+        </div>
       </div>
 
       <div style="display: flex; flex-direction: column; gap: 16px">
         <div class="card">
           <div class="card-head">
             <span style="font-weight: 700">Payment Summary</span>
-            <span class="badge badge-info">Today</span>
+            <div style="position: relative; display: inline-flex">
+              <button type="button" class="icon-btn" style="width: 26px; height: 26px; font-size: 13px" :title="`Filter by date (${dateLabel})`" @click="$refs.payDateInput.showPicker?.() || $refs.payDateInput.click()">
+                <i class="ti ti-filter"></i>
+              </button>
+              <input ref="payDateInput" v-model="selectedDate" type="date" style="position: absolute; left: -240px; top: 100%; opacity: 0; width: 1px; height: 1px; pointer-events: none" />
+            </div>
           </div>
           <div class="card-body" style="display: flex; flex-direction: column; gap: 10px">
             <div v-for="(amt, method) in payBreakdown" :key="method" class="dp-row">
@@ -129,103 +202,61 @@
             </div>
           </div>
         </div>
-      </div>
-    </div>
 
-    <!-- Hourly Sales + Top Items (Managers / CEO / Admin) -->
-    <div v-if="state.permissions.can_reports" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px">
-      <div class="card">
-        <div class="card-head">
-          <span style="font-weight: 700"><i class="ti ti-chart-bar"></i> Hourly Sales Today</span>
-          <span class="badge badge-info">Today</span>
-        </div>
-        <div class="card-body">
-          <div v-if="!hourlyData.length" style="text-align: center; padding: 28px; color: var(--text-muted)">
-            No paid invoices yet today.
-          </div>
-          <div v-else class="hour-chart">
-            <div
-              v-for="bar in hourlyData"
-              :key="bar.label"
-              class="hour-bar-wrap"
-              :title="`${bar.label}: ${c}${bar.val.toFixed(2)}`"
-            >
-              <div class="hour-bar" :style="{ height: Math.max(6, (bar.val / maxHour) * 125) + 'px' }"></div>
-              <div class="hour-lbl">{{ bar.label }}</div>
+        <div v-if="state.permissions.can_reports" class="card">
+          <div class="card-head">
+            <span style="font-weight: 700"><i class="ti ti-flame"></i> Top Selling Items</span>
+            <div style="position: relative; display: inline-flex">
+              <button type="button" class="icon-btn" style="width: 26px; height: 26px; font-size: 13px" :title="`Filter by date (${dateLabel})`" @click="$refs.topDateInput.showPicker?.() || $refs.topDateInput.click()">
+                <i class="ti ti-filter"></i>
+              </button>
+              <input ref="topDateInput" v-model="selectedDate" type="date" style="position: absolute; left: -240px; top: 100%; opacity: 0; width: 1px; height: 1px; pointer-events: none" />
             </div>
           </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty</th>
+                <th style="text-align: right">Revenue</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="it in topItems" :key="it.name">
+                <td style="font-weight: 600">{{ it.name }}</td>
+                <td>{{ it.qty }}</td>
+                <td style="text-align: right; font-family: var(--font-mono); font-weight: 600">{{ c }}{{ it.rev.toFixed(2) }}</td>
+              </tr>
+              <tr v-if="!topItems.length">
+                <td colspan="3" style="text-align: center; color: var(--text-muted); padding: 20px">No sales data yet</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card-head">
-          <span style="font-weight: 700"><i class="ti ti-flame"></i> Top Selling Items</span>
-          <span class="badge badge-ok">Today</span>
-        </div>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Item</th>
-              <th>Qty</th>
-              <th style="text-align: right">Revenue</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="it in topItems" :key="it.name">
-              <td style="font-weight: 600">{{ it.name }}</td>
-              <td>{{ it.qty }}</td>
-              <td style="text-align: right; font-family: var(--font-mono); font-weight: 600">{{ c }}{{ it.rev.toFixed(2) }}</td>
-            </tr>
-            <tr v-if="!topItems.length">
-              <td colspan="3" style="text-align: center; color: var(--text-muted); padding: 20px">No sales data yet</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Shift & Cash Drawer + Terminal Health -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px">
-      <div class="card">
-        <div class="card-head">
-          <span style="font-weight: 700"><i class="ti ti-cash-register"></i> Shift & Cash Drawer</span>
-          <span class="badge" :class="state.sessionOpen ? 'badge-ok' : 'badge-danger'">
-            {{ state.sessionOpen ? 'Shift Open' : 'Shift Closed' }}
-          </span>
-        </div>
-        <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
-          <div class="dp-row"><span>Active Counter</span><b>{{ activeCounter }}</b></div>
-          <div class="dp-row"><span>Opening Float</span><b style="font-family: var(--font-mono)">{{ c }}{{ openingFloat.toFixed(2) }}</b></div>
-          <div class="dp-row"><span>Cash Sales Today</span><b style="font-family: var(--font-mono)">{{ c }}{{ (payBreakdown.Cash || 0).toFixed(2) }}</b></div>
-          <div class="dp-row">
-            <span>Expected Cash in Drawer</span>
-            <b style="font-family: var(--font-mono); color: var(--success)">{{ c }}{{ (openingFloat + (payBreakdown.Cash || 0)).toFixed(2) }}</b>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <span style="font-weight: 700"><i class="ti ti-cloud-check"></i> Sync & Terminal Health</span>
-          <span class="badge" :class="state.backendConnected ? 'badge-ok' : 'badge-warn'">
-            {{ state.backendConnected ? 'Online' : 'Offline' }}
-          </span>
-        </div>
-        <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
-          <div class="dp-row">
-            <span>ERPNext Connection</span>
+        <div class="card" style="flex: 1">
+          <div class="card-head">
+            <span style="font-weight: 700"><i class="ti ti-cloud-check"></i> Sync & Terminal Health</span>
             <span class="badge" :class="state.backendConnected ? 'badge-ok' : 'badge-warn'">
-              {{ state.backendConnected ? 'Connected' : 'Disconnected' }}
+              {{ state.backendConnected ? 'Online' : 'Offline' }}
             </span>
           </div>
-          <div class="dp-row"><span>Active Role</span><span class="badge badge-info">{{ state.posRole }}</span></div>
-          <div class="dp-row">
-            <span>Barcode Scanner</span>
-            <span class="badge" :class="state.settings.barcodeScanner ? 'badge-ok' : 'badge-warn'">
-              {{ state.settings.barcodeScanner ? 'Ready' : 'Disabled' }}
-            </span>
+          <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
+            <div class="dp-row">
+              <span>ERPNext Connection</span>
+              <span class="badge" :class="state.backendConnected ? 'badge-ok' : 'badge-warn'">
+                {{ state.backendConnected ? 'Connected' : 'Disconnected' }}
+              </span>
+            </div>
+            <div class="dp-row"><span>Active Role</span><span class="badge badge-info">{{ state.posRole }}</span></div>
+            <div class="dp-row">
+              <span>Barcode Scanner</span>
+              <span class="badge" :class="state.settings.barcodeScanner ? 'badge-ok' : 'badge-warn'">
+                {{ state.settings.barcodeScanner ? 'Ready' : 'Disabled' }}
+              </span>
+            </div>
+            <div class="dp-row"><span>Held Orders</span><b>{{ state.heldOrders.length }}</b></div>
           </div>
-          <div class="dp-row"><span>Held Orders</span><b>{{ state.heldOrders.length }}</b></div>
         </div>
       </div>
     </div>
@@ -233,7 +264,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { usePosStore } from '../stores/posStore'
 
 const { state, todaySales, paidTxCount, lowStockCount } = usePosStore()
@@ -244,13 +275,14 @@ const recentOrders = computed(() => state.orders.slice(0, 5))
 const lowStockItems = computed(() => state.products.filter((p) => p.stock <= p.reorder).slice(0, 5))
 
 const todayStr = () => new Date().toISOString().slice(0, 10)
+const selectedDate = ref(todayStr())
+const dateLabel = computed(() => (selectedDate.value === todayStr() ? 'Today' : selectedDate.value))
 const openEntry = computed(() => state.openingEntries.find((e) => e.status === 'Open'))
 const activeCounter = computed(() => openEntry.value?.profile || state.profiles[0]?.name || 'Default Counter')
 const openingFloat = computed(() => Number(openEntry.value?.amount ?? state.openingCash ?? 0))
 
 const todayPaidOrders = computed(() => {
-  const today = todayStr()
-  return state.orders.filter((o) => o.status === 'Paid' && (!o.date || o.date === today))
+  return state.orders.filter((o) => o.status === 'Paid' && (!o.date || o.date === selectedDate.value))
 })
 
 function orderTotal(o) {
