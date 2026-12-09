@@ -570,7 +570,21 @@
               <div v-if="gcApplied" style="font-size: 11px; color: var(--success)">
                 Applied {{ gcApplied.code }}: -{{ c }}{{ gcAmt.toFixed(2) }} (Bal {{ c }}{{ gcApplied.balance }})
               </div>
-              <div v-else style="font-size: 11px; color: var(--text-muted)">Enter GC-XXXX code to redeem</div>
+              <div v-else style="font-size: 11px; color: var(--text-muted)">
+                Enter GC-XXXX code to redeem
+                <div v-if="customerGiftCards.length" style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px">
+                  <button
+                    v-for="g in customerGiftCards"
+                    :key="g.code"
+                    type="button"
+                    class="badge badge-warn"
+                    style="cursor: pointer; border: 0"
+                    @click="gcInput = g.code; applyGc()"
+                  >
+                    {{ g.code }} ({{ c }}{{ g.balance }})
+                  </button>
+                </div>
+              </div>
             </div>
             <div style="display: flex; align-items: center; gap: 6px">
               <input
@@ -596,6 +610,11 @@
             </button>
             <input v-model.number="payAmounts[m]" type="number" min="0" step="any" class="form-control" style="flex: 1" />
             <button class="btn btn-secondary btn-sm" title="Fill remaining balance" @click="fillRemaining(m)">Fill</button>
+          </div>
+
+          <div v-if="payAmounts.Card > 0" style="display: flex; align-items: center; gap: 8px">
+            <span style="font-size: 12px; color: var(--text-muted); white-space: nowrap">Card Ref #</span>
+            <input v-model="cardRefNo" class="form-control" placeholder="Optional EDC / Approval #" style="flex: 1" />
           </div>
 
           <div style="display: flex; gap: 6px; flex-wrap: wrap">
@@ -1124,6 +1143,12 @@ const gcApplied = ref(null)
 const maxRedeemablePts = computed(() =>
   Math.min(state.selectedCustomer?.loyalty || 0, Math.floor(cartTotal.value))
 )
+const cardRefNo = ref('')
+const customerGiftCards = computed(() => {
+  const cname = (state.selectedCustomer?.name || '').toLowerCase()
+  if (!cname) return []
+  return (state.giftCards || []).filter((g) => (g.holder || '').toLowerCase() === cname && Number(g.balance || 0) > 0 && g.status !== 'Redeemed')
+})
 const redeemedPts = computed(() =>
   Math.max(0, Math.min(maxRedeemablePts.value, Math.floor(Number(loyaltyPtsToRedeem.value) || 0)))
 )
@@ -1211,6 +1236,10 @@ function setSinglePayment(mode) {
 
 function fillRemaining(mode) {
   const other = totalPaid.value - (Number(payAmounts[mode]) || 0)
+  if (other >= payableTotal.value && !(Number(payAmounts[mode]) || 0)) {
+    setSinglePayment(mode)
+    return
+  }
   payAmounts[mode] = Math.max(0, Number((payableTotal.value - other).toFixed(2)))
 }
 

@@ -9,10 +9,14 @@ export function printReceipt(order, settings = {}, cashierName = 'Cashier') {
     0
   )
   const orderDisc = (sub * Number(order.discountPct || 0)) / 100
-  const taxable = sub - orderDisc
+  const promoAmt = Number(order.promoDiscount || 0)
+  const couponAmt = Number(order.couponDiscount || 0)
+  const taxable = Math.max(0, sub - orderDisc - promoAmt - couponAmt)
   const tax = (taxable * taxRate) / 100
   const loyaltyAmt = Number(order.loyalty_amount || 0)
-  const rawNet = Math.max(0, taxable + tax - loyaltyAmt)
+  const giftCardAmt = Number(order.giftCardAmount || 0)
+  const walletAmt = Number(order.walletAmount || 0)
+  const rawNet = Math.max(0, taxable + tax - loyaltyAmt - giftCardAmt - walletAmt)
   const total = order.total !== undefined ? Number(order.total) : settings.rounding ? Math.round(rawNet) : rawNet
   const roundingAdj = Number((total - rawNet).toFixed(2))
 
@@ -68,8 +72,12 @@ export function printReceipt(order, settings = {}, cashierName = 'Cashier') {
   <div class="hr"></div>
   <div class="row"><span>Subtotal</span><span>${c}${sub.toFixed(2)}</span></div>
   ${orderDisc > 0 ? `<div class="row"><span>Discount (${order.discountPct}%)</span><span>-${c}${orderDisc.toFixed(2)}</span></div>` : ''}
+  ${promoAmt > 0 ? `<div class="row"><span>Combo / Auto-Promo</span><span>-${c}${promoAmt.toFixed(2)}</span></div>` : ''}
+  ${couponAmt > 0 ? `<div class="row"><span>Coupon${order.couponCode ? ` (${escapeHtml(order.couponCode)})` : ''}</span><span>-${c}${couponAmt.toFixed(2)}</span></div>` : ''}
   <div class="row"><span>Tax (${taxRate}%)</span><span>${c}${tax.toFixed(2)}</span></div>
   ${loyaltyAmt > 0 ? `<div class="row"><span>Loyalty (${order.loyalty_points} pts)</span><span>-${c}${loyaltyAmt.toFixed(2)}</span></div>` : ''}
+  ${giftCardAmt > 0 ? `<div class="row"><span>Gift Card${order.giftCardCode ? ` (${escapeHtml(order.giftCardCode)})` : ''}</span><span>-${c}${giftCardAmt.toFixed(2)}</span></div>` : ''}
+  ${walletAmt > 0 ? `<div class="row"><span>Store Wallet</span><span>-${c}${walletAmt.toFixed(2)}</span></div>` : ''}
   ${Math.abs(roundingAdj) >= 0.01 ? `<div class="row"><span>Rounding</span><span>${roundingAdj > 0 ? '+' : '-'}${c}${Math.abs(roundingAdj).toFixed(2)}</span></div>` : ''}
   <div class="row tot"><span>Total</span><span>${c}${total.toFixed(2)}</span></div>
   <div class="hr"></div>

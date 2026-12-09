@@ -392,12 +392,8 @@
             </tbody>
           </table>
         </div>
-        <div v-if="canLoadMoreClosing" style="padding: 12px; text-align: center; border-top: 1px solid var(--border)">
-          <button class="btn btn-secondary btn-sm" :disabled="loadingMoreClosing" @click="loadMoreClosing">
-            <i class="ti ti-chevrons-down"></i> {{ loadingMoreClosing ? 'Loading...' : 'Load More Closing Entries' }}
-          </button>
-        </div>
       </div>
+      <PagerBar v-model="closingPage" :total="state.closingEntries.length" :page-size="5" />
     </template>
   </div>
 </template>
@@ -426,7 +422,11 @@ const visibleOpeningEntries = computed(() => {
   const start = (openingPage.value - 1) * 5
   return state.openingEntries.slice(start, start + 5)
 })
-const visibleClosingEntries = computed(() => state.closingEntries.slice(0, closingVisibleCount.value))
+const closingPage = ref(1)
+const visibleClosingEntries = computed(() => {
+  const start = (closingPage.value - 1) * 5
+  return state.closingEntries.slice(start, start + 5)
+})
 const canLoadMoreOpening = computed(
   () => openingVisibleCount.value < state.openingEntries.length || (hasMoreOpeningServer.value && state.openingEntries.length >= 20)
 )

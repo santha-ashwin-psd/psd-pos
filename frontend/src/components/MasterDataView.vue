@@ -609,6 +609,15 @@
             <label class="form-label">Return Days Limit</label>
             <input v-model.number="state.settings.returnDaysLimit" type="number" min="0" class="form-control" placeholder="30 (0 = unlimited)" />
           </div>
+          <div>
+            <label class="form-label">Store Logo (QR Code &amp; Color)</label>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <img v-if="state.settings.storeLogo" :src="state.settings.storeLogo" alt="Logo" style="width: 34px; height: 34px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border); background: #fff; padding: 2px" />
+              <input type="file" accept="image/*" class="form-control" style="padding: 5px 8px; font-size: 12px" @change="onLogoUpload" />
+              <span v-if="state.settings.qrColor" :style="{ background: state.settings.qrColor }" style="width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0; border: 1px solid var(--border)" :title="`QR Color: ${state.settings.qrColor}`"></span>
+              <button v-if="state.settings.storeLogo" type="button" class="btn btn-secondary btn-sm" @click="state.settings.storeLogo = ''; state.settings.qrColor = ''">Clear</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1303,5 +1312,40 @@ function receivePoStock() {
   }
   poOpen.value = false
   toast(`Restocked ${cnt} low-stock item(s) from ${poSupplier.value}`, 'ok')
+}
+function onLogoUpload(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    const dataUrl = String(reader.result || '')
+    const img = new Image()
+    img.onload = () => {
+      // Resize to 96x96 PNG so it fits cleanly in Frappe settings
+      const out = document.createElement('canvas')
+      out.width = 96; out.height = 96
+      const octx = out.getContext('2d')
+      octx.drawImage(img, 0, 0, 96, 96)
+      state.settings.storeLogo = out.toDataURL('image/png')
+
+      const c = document.createElement('canvas')
+      c.width = 32; c.height = 32
+      const ctx = c.getContext('2d')
+      ctx.drawImage(img, 0, 0, 32, 32)
+      const data = ctx.getImageData(0, 0, 32, 32).data
+      let r = 0, g = 0, b = 0, cnt = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 128) continue
+        if (data[i] > 235 && data[i + 1] > 235 && data[i + 2] > 235) continue
+        r += data[i]; g += data[i + 1]; b += data[i + 2]; cnt++
+      }
+      if (cnt > 0) {
+        const hex = '#' + [r, g, b].map((v) => Math.round(v / cnt).toString(16).padStart(2, '0')).join('')
+        state.settings.qrColor = hex
+      }
+    }
+    img.src = dataUrl
+  }
+  reader.readAsDataURL(file)
 }
 </script>

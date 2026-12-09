@@ -152,6 +152,8 @@ const PERM_GROUPS = [
     section: 'Inventory & Config',
     items: [
       { key: 'can_inventory', label: 'Inventory & Item Creation' },
+      { key: 'can_purchases', label: 'Suppliers & Purchase Orders (GRN)' },
+      { key: 'can_loyalty', label: 'Loyalty & Rewards Hub (Gift Cards & Offers)' },
       { key: 'can_profiles', label: 'POS Profiles Management' },
       { key: 'can_settings', label: 'POS Settings (System Config)' },
     ],

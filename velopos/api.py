@@ -11,6 +11,8 @@ ROLE_PERMISSIONS = {
         "can_profiles": True,
         "can_reports": True,
         "can_inventory": True,
+        "can_purchases": True,
+        "can_loyalty": True,
         "can_returns": True,
         "can_cancel": True,
         "can_discount": True,
@@ -21,6 +23,8 @@ ROLE_PERMISSIONS = {
         "can_profiles": True,
         "can_reports": True,
         "can_inventory": True,
+        "can_purchases": True,
+        "can_loyalty": True,
         "can_returns": True,
         "can_cancel": True,
         "can_discount": True,
@@ -31,6 +35,8 @@ ROLE_PERMISSIONS = {
         "can_profiles": True,
         "can_reports": True,
         "can_inventory": True,
+        "can_purchases": True,
+        "can_loyalty": True,
         "can_returns": True,
         "can_cancel": True,
         "can_discount": True,
@@ -41,6 +47,8 @@ ROLE_PERMISSIONS = {
         "can_profiles": False,
         "can_reports": False,
         "can_inventory": False,
+        "can_purchases": False,
+        "can_loyalty": False,
         "can_returns": False,
         "can_cancel": False,
         "can_discount": False,
@@ -562,6 +570,32 @@ def get_pos_bootstrap():
                 "received_date": str(p.transaction_date or "") if is_received else "",
             })
 
+    erp_coupons = []
+    if frappe.db.exists("DocType", "Coupon Code"):
+        cp_rows = frappe.get_all(
+            "Coupon Code",
+            fields=["name", "coupon_code", "pricing_rule", "used"],
+            order_by="modified desc",
+            limit_page_length=100,
+        )
+        for cp in cp_rows:
+            pr = frappe.db.get_value(
+                "Pricing Rule",
+                cp.pricing_rule,
+                ["rate_or_discount", "discount_percentage", "discount_amount", "min_amt", "disable"],
+                as_dict=True,
+            ) if cp.pricing_rule else {}
+            pr = pr or {}
+            is_pct = (pr.get("rate_or_discount") == "Discount Percentage") or float(pr.get("discount_percentage") or 0) > 0
+            erp_coupons.append({
+                "code": cp.coupon_code or cp.name,
+                "type": "pct" if is_pct else "flat",
+                "value": float(pr.get("discount_percentage") if is_pct else pr.get("discount_amount") or 0),
+                "minSpend": float(pr.get("min_amt") or 0),
+                "active": not bool(pr.get("disable")),
+                "uses": int(cp.used or 0),
+            })
+
     return {
         "user": {"name": full_name, "role": pos_role, "user_id": user_id, "initials": initials},
         "pos_role": pos_role,
@@ -590,6 +624,7 @@ def get_pos_bootstrap():
         "loyalty_program": lp_data,
         "suppliers": erp_suppliers,
         "purchase_orders": erp_pos,
+        "coupons": erp_coupons,
     }
 
 
@@ -1728,10 +1763,13 @@ def create_pos_closing_entry(closing_amount=0):
 def create_supplier(name, phone="", gstin="", supplier_group=""):
     if not name:
         frappe.throw("Supplier name is required")
+    default_sg = frappe.db.get_single_value("Buying Settings", "supplier_group")
+    if not default_sg or frappe.db.get_value("Supplier Group", default_sg, "is_group"):
+        default_sg = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
     doc_dict = {
         "doctype": "Supplier",
         "supplier_name": name,
-        "supplier_group": supplier_group or frappe.db.get_single_value("Buying Settings", "supplier_group") or "All Supplier Groups",
+        "supplier_group": supplier_group or default_sg,
     }
     if phone:
         doc_dict["mobile_no"] = phone
@@ -1802,3 +1840,62 @@ def receive_purchase_order(po_name):
     pr.insert(ignore_permissions=False)
     pr.submit()
     return {"status": "ok", "purchase_receipt": pr.name}
+
+
+@frappe.whitelist()
+def save_coupon_code(code, discount_type="flat", value=0, min_spend=0, coupon_type="Promotional", customer="", valid_upto=""):
+    code = str(code or "").strip().upper()
+    if not code:
+        frappe.throw("Coupon code is required")
+    company = _get_default_company()
+    pr_name = f"VeloPOS-{code}"
+    if not frappe.db.exists("Pricing Rule", pr_name):
+        pr = frappe.get_doc({
+            "doctype": "Pricing Rule",
+            "title": pr_name,
+            "apply_on": "Transaction",
+            "price_or_product_discount": "Price",
+            "selling": 1,
+            "company": company,
+            "min_amt": float(min_spend or 0),
+            "rate_or_discount": "Discount Percentage" if discount_type == "pct" else "Discount Amount",
+            "discount_percentage": float(value or 0) if discount_type == "pct" else 0,
+            "discount_amount": float(value or 0) if discount_type != "pct" else 0,
+            "coupon_code_based": 1,
+        })
+        pr.insert(ignore_permissions=False)
+        pr_name = pr.name
+    if not frappe.db.exists("Coupon Code", {"coupon_code": code}):
+        cp_dict = {
+            "doctype": "Coupon Code",
+            "coupon_name": code,
+            "coupon_code": code,
+            "coupon_type": coupon_type or "Promotional",
+            "pricing_rule": pr_name,
+        }
+        if customer and frappe.db.exists("Customer", customer):
+            cp_dict["customer"] = customer
+        if valid_upto:
+            cp_dict["valid_upto"] = valid_upto
+        cp = frappe.get_doc(cp_dict)
+        cp.insert(ignore_permissions=False)
+    return {
+        "status": "ok",
+        "coupon": {
+            "code": code,
+            "type": discount_type,
+            "value": float(value or 0),
+            "minSpend": float(min_spend or 0),
+            "active": True,
+            "uses": 0,
+        },
+    }
+
+
+@frappe.whitelist()
+def toggle_coupon_code(code, active=1):
+    code = str(code or "").strip().upper()
+    pr_name = frappe.db.get_value("Coupon Code", {"coupon_code": code}, "pricing_rule")
+    if pr_name and frappe.db.exists("Pricing Rule", pr_name):
+        frappe.db.set_value("Pricing Rule", pr_name, "disable", 0 if int(active) else 1)
+    return {"status": "ok"}

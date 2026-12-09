@@ -138,8 +138,8 @@
               <label for="vp-new-cust-ref">Referral Code (Optional · +{{ state.loyaltyConfig.referralBonusPts }} pts each)</label>
               <input id="vp-new-cust-ref" v-model="newCust.referral" placeholder="e.g. REF-ARJU4521" />
             </div>
-            <div style="display: flex; justify-content: flex-end">
-              <button type="button" class="btn btn-primary" :disabled="creatingCust" @click="createNewCustomer">
+            <div>
+              <button type="button" class="btn btn-primary" style="width: 100%; height: 38px; justify-content: center" :disabled="creatingCust" @click="createNewCustomer">
                 <i class="ti ti-check"></i> {{ creatingCust ? 'Saving…' : 'Create & Select' }}
               </button>
             </div>
@@ -295,7 +295,12 @@
       </div>
     </div>
 
-    <div v-if="pdfPreviewHtml" class="vp-pdf-overlay vp-no-print" @click.self="pdfPreviewHtml = ''">
+    <div
+      v-if="pdfPreviewHtml"
+      class="vp-pdf-overlay vp-no-print"
+      :style="isCardLinkMode ? 'background: #f8fafc; padding: 12px;' : ''"
+      @click.self="!isCardLinkMode && (pdfPreviewHtml = '')"
+    >
       <div class="vp-pdf-shell">
         <div class="vp-head">
           <div>
@@ -314,7 +319,16 @@
             >
               <i class="ti ti-brand-whatsapp"></i> Send WhatsApp
             </button>
-            <button type="button" class="icon-btn" aria-label="Close preview" @click="pdfPreviewHtml = ''">
+            <button
+              v-if="selected?.custom_loyalty_card_no"
+              type="button"
+              class="btn btn-secondary btn-sm"
+              title="Use SMS if customer is not on WhatsApp"
+              @click="shareViaSms"
+            >
+              <i class="ti ti-message"></i> Send SMS
+            </button>
+            <button v-if="!isCardLinkMode" type="button" class="icon-btn" aria-label="Close preview" @click="pdfPreviewHtml = ''">
               <i class="ti ti-x"></i>
             </button>
           </div>
@@ -590,6 +604,29 @@ async function createNewCustomer() {
   }
 }
 
+const isCardLinkMode = Boolean(new URLSearchParams(window.location.search).get('card'))
+const urlCardHandled = ref(false)
+watch(
+  () => state.customers.length,
+  async (len) => {
+    if (urlCardHandled.value || !len) return
+    const cardParam = new URLSearchParams(window.location.search).get('card')
+    if (!cardParam) return
+    urlCardHandled.value = true
+    state.loyaltyModalOpen = true
+    await loadAllCustomers()
+    const match = customers.value.find((c) => (c.custom_loyalty_card_no || '').toLowerCase() === cardParam.toLowerCase())
+      || state.customers.find((c) => (c.custom_loyalty_card_no || '').toLowerCase() === cardParam.toLowerCase())
+    if (match) {
+      selected.value = match
+      await nextTick()
+      await renderQr(match.custom_loyalty_card_no)
+      openOffersPdfPreview()
+    }
+  },
+  { immediate: true }
+)
+
 watch(
   () => state.loyaltyModalOpen,
   (isOpen) => {
@@ -685,12 +722,60 @@ async function renderQr(cardNo) {
   qrEl.value.innerHTML = ''
   try {
     await ensureQrLibrary()
+    if (!qrEl.value) return
+    qrEl.value.innerHTML = ''
+    const qrColor = state.settings.qrColor || '#0f172a'
     new window.QRCode(qrEl.value, {
       text: cardNo,
       width: 92,
       height: 92,
-      correctLevel: window.QRCode.CorrectLevel.M,
+      colorDark: qrColor,
+      colorLight: '#ffffff',
+      correctLevel: window.QRCode.CorrectLevel.H,
     })
+    const canvas = qrEl.value.querySelector('canvas')
+    if (canvas) {
+      const ctx = canvas.getContext('2d')
+      const size = 24
+      const cx = canvas.width / 2
+      const cy = canvas.height / 2
+      const r = size / 2
+      const x = cx - r
+      const y = cy - r
+      ctx.fillStyle = '#ffffff'
+      ctx.beginPath()
+      ctx.arc(cx, cy, r + 2, 0, Math.PI * 2)
+      ctx.fill()
+      if (state.settings.storeLogo) {
+        const logoImg = new Image()
+        logoImg.onload = () => {
+          ctx.save()
+          ctx.beginPath()
+          ctx.arc(cx, cy, r, 0, Math.PI * 2)
+          ctx.clip()
+          ctx.drawImage(logoImg, x, y, size, size)
+          ctx.restore()
+          const img = qrEl.value?.querySelector('img')
+          if (img) {
+            img.src = canvas.toDataURL('image/png')
+            canvas.style.display = 'none'
+          }
+        }
+        logoImg.src = state.settings.storeLogo
+      } else {
+        ctx.fillStyle = state.settings.qrColor || '#4f46e5'
+        ctx.beginPath()
+        ctx.arc(cx, cy, r, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = '#ffffff'
+        ctx.font = 'bold 11px sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText('VP', cx, cy + 0.5)
+        const img = qrEl.value.querySelector('img')
+        if (img) img.src = canvas.toDataURL('image/png')
+      }
+    }
   } catch {
     qrEl.value.textContent = cardNo
   }
@@ -826,31 +911,53 @@ async function lookupCard(code) {
   }
 }
 
+function ensureJsQr() {
+  if (window.jsQR) return Promise.resolve(window.jsQR)
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script')
+    s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js'
+    s.onload = () => (window.jsQR ? resolve(window.jsQR) : reject(new Error('jsQR unavailable')))
+    s.onerror = () => reject(new Error('Could not load QR scanner library.'))
+    document.head.appendChild(s)
+  })
+}
+
 async function startCamera() {
-  if (!('BarcodeDetector' in window)) {
-    setStatus(
-      'This browser does not support the built-in QR/barcode scanner. Use a USB scanner in the card number search box, or open this page in Chrome.',
-      true
-    )
-    return
-  }
   try {
-    const supported = await window.BarcodeDetector.getSupportedFormats()
-    const formats = ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e'].filter((f) =>
-      supported.includes(f)
-    )
-    const detector = new window.BarcodeDetector({ formats: formats.length ? formats : ['qr_code'] })
+    let detector = null
+    let jsQR = null
+    if ('BarcodeDetector' in window) {
+      const supported = await window.BarcodeDetector.getSupportedFormats()
+      const formats = ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e'].filter((f) =>
+        supported.includes(f)
+      )
+      detector = new window.BarcodeDetector({ formats: formats.length ? formats : ['qr_code'] })
+    } else {
+      jsQR = await ensureJsQr()
+    }
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
     scanning.value = true
     await nextTick()
     if (videoEl.value) videoEl.value.srcObject = stream
+    const scanCanvas = document.createElement('canvas')
+    const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true })
     const tick = async () => {
       if (!stream || !videoEl.value) return
       try {
         if (videoEl.value.readyState >= 2) {
-          const codes = await detector.detect(videoEl.value)
-          if (codes.length && codes[0].rawValue) {
-            const val = codes[0].rawValue
+          let val = ''
+          if (detector) {
+            const codes = await detector.detect(videoEl.value)
+            if (codes.length && codes[0].rawValue) val = codes[0].rawValue
+          } else if (jsQR && videoEl.value.videoWidth > 0) {
+            scanCanvas.width = videoEl.value.videoWidth
+            scanCanvas.height = videoEl.value.videoHeight
+            scanCtx.drawImage(videoEl.value, 0, 0, scanCanvas.width, scanCanvas.height)
+            const imgData = scanCtx.getImageData(0, 0, scanCanvas.width, scanCanvas.height)
+            const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' })
+            if (code?.data) val = code.data
+          }
+          if (val) {
             stopCamera()
             await lookupCard(val)
             return
@@ -894,41 +1001,40 @@ function escHtml(v) {
 function buildWhatsAppUrl(cust, level, plan, storeName, points, spent = 0) {
   const rawDigits = String(cust?.mobile_no || '').replace(/\D/g, '')
   const phone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits
-  const prog = getTierProgress(spent, level)
-  const upgradeLine = prog.nextTier
-    ? `*Next FREE Upgrade:* Spend ₹${prog.remaining.toLocaleString('en-IN')} more to unlock *${prog.nextTier} Plan*!`
-    : `*Status:* Top VIP Platinum Tier Unlocked!`
+  const cardNo = cust?.custom_loyalty_card_no || 'Pending Activation'
+  const cardLink = `${window.location.origin}/velopos?card=${encodeURIComponent(cardNo)}`
   const lines = [
     `*${storeName} · FREE ${level} Loyalty Membership*`,
     ``,
     `Hello *${cust?.customer_name || cust?.name || 'Valued Member'}*,`,
     `Your *100% FREE* ${plan.name} is *${cust?.custom_card_status || 'Active'}*!`,
     ``,
-    `*Card Number:* ${cust?.custom_loyalty_card_no || 'Pending Activation'}`,
-    `*Plan:* ${plan.name} (${plan.fee})`,
-    `*Member Discount:* ${plan.discountPct}% OFF eligible bills`,
-    `*Loyalty Earn Rate:* ${plan.pointsPer100}x pts per ₹100`,
-    `*Points Balance:* ${points} pts (₹${points} value)`,
-    `*Total Purchases:* ₹${Number(spent || 0).toLocaleString('en-IN')}`,
-    upgradeLine,
+    `*Card Number:* ${cardNo}`,
+    `*Discount:* ${plan.discountPct}% OFF · *Points:* ${points} pts`,
     ``,
-    `*Your Active Benefits & Offers:*`,
-    ...plan.benefits.map((b) => `• ${b}`),
-    ``,
-    `*All Free Membership Plans & Offers:*`,
-    `• Silver (FREE ₹0): 2% OFF · 1 pt/₹100 · +25 welcome pts`,
-    `• Gold (₹10,000+ spend): 5% OFF · 2x pts/₹100 · +100 bonus pts`,
-    `• Platinum (₹25,000+ spend): 10% OFF · 3x pts/₹100 · +250 bonus pts`,
-    ``,
-    `*How to Use Your Loyalty Card:*`,
-    `1. Show your QR card or card number at POS checkout before billing.`,
-    `2. Get instant member discount + earn loyalty points on every bill.`,
-    `3. Redeem points anytime at checkout (1 pt = ₹1 discount).`,
-    ``,
-    `Save & attach your Membership & Offers PDF for full details and your digital QR card!`,
+    `View / Print your Digital QR Card & Offers PDF:`,
+    cardLink,
   ]
   const text = encodeURIComponent(lines.join('\n'))
   return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`
+}
+
+function shareViaSms() {
+  if (!selected.value?.custom_loyalty_card_no) return
+  const cust = selected.value
+  const sc = findStoreCustomer(cust)
+  const spent = Number(sc?.spent ?? 0)
+  const points = Number(sc?.loyalty ?? 0)
+  const level = ['Silver', 'Gold', 'Platinum'].includes(cust.custom_membership_type)
+    ? cust.custom_membership_type
+    : membershipLevel.value
+  const plan = MEMBERSHIP_PLANS[level] || MEMBERSHIP_PLANS.Silver
+  const storeName = state.settings.company || state.settings.storeName || 'VeloPOS'
+  const phone = (cust.mobile_no || sc?.phone || '').replace(/\D/g, '')
+  const url = buildWhatsAppUrl(cust, level, plan, storeName, points, spent)
+  const textMatch = url.split('?text=')[1] || ''
+  const smsUrl = phone ? `sms:${phone}?body=${textMatch}` : `sms:?body=${textMatch}`
+  window.open(smsUrl, '_blank', 'noopener')
 }
 
 function shareAndSendWhatsApp() {
@@ -944,7 +1050,7 @@ function shareAndSendWhatsApp() {
   const plan = MEMBERSHIP_PLANS[level] || MEMBERSHIP_PLANS.Silver
   const storeName = state.settings.company || state.settings.storeName || 'VeloPOS'
   const waUrl = buildWhatsAppUrl(cust, level, plan, storeName, points, spent)
-  const text = decodeURIComponent(new URL(waUrl, window.location.origin).searchParams.get('text') || '')
+  const text = new URL(waUrl, window.location.origin).searchParams.get('text') || ''
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 
   if (navigator.share) {

@@ -187,7 +187,10 @@
             </div>
             <div>
               <label class="form-label">Recipient / Holder Name</label>
-              <input v-model="gcHolder" class="form-control" placeholder="e.g. Ananya Iyer" />
+              <select v-model="gcHolder" class="form-control">
+                <option value="">-- Choose customer --</option>
+                <option v-for="cu in state.customers" :key="cu.name" :value="cu.name">{{ cu.name }}</option>
+              </select>
             </div>
             <div>
               <label class="form-label">Occasion / Note</label>
@@ -430,6 +433,62 @@
           </table>
         </div>
       </div>
+
+      <!-- Coupon Codes -->
+      <div class="card" style="margin-top: 16px">
+        <div class="card-head">
+          <span style="font-weight: 700"><i class="ti ti-ticket"></i> Coupon Codes</span>
+          <span class="badge badge-info">{{ (state.coupons || []).length }} Coupons</span>
+        </div>
+        <div class="card-body" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; align-items: end">
+          <div>
+            <label class="form-label">Coupon Code</label>
+            <input v-model="cpCode" class="form-control" placeholder="e.g. SAVE50" style="text-transform: uppercase" />
+          </div>
+          <div>
+            <label class="form-label">Type</label>
+            <select v-model="cpType" class="form-control">
+              <option value="flat">Flat {{ cur }} Off</option>
+              <option value="pct">% Off</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label">Value</label>
+            <input v-model.number="cpVal" type="number" min="1" class="form-control" />
+          </div>
+          <div>
+            <label class="form-label">Min Spend ({{ cur }})</label>
+            <input v-model.number="cpMin" type="number" min="0" class="form-control" />
+          </div>
+          <button class="btn btn-primary" style="height: 38px" @click="addCoupon">
+            <i class="ti ti-plus"></i> Add Coupon
+          </button>
+        </div>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Rule</th>
+              <th>Uses</th>
+              <th style="text-align: right">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="cp in state.coupons || []" :key="cp.code">
+              <td style="font-family: var(--font-mono); font-weight: 700; color: var(--accent)">{{ cp.code }}</td>
+              <td style="font-size: 12px; color: var(--text-muted)">
+                {{ cp.type === 'pct' ? `${cp.value}% OFF` : `${cur}${cp.value} OFF` }} on {{ cur }}{{ cp.minSpend || 0 }}+
+              </td>
+              <td>{{ cp.uses || 0 }}</td>
+              <td style="text-align: right">
+                <button class="btn btn-sm" :class="cp.active ? 'btn-success' : 'btn-secondary'" @click="toggleCoupon(cp)">
+                  {{ cp.active ? 'Active' : 'Paused' }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </template>
 
     <!-- Upgrade & Expiry Alerts Tab -->
@@ -503,6 +562,7 @@ import {
   daysToExpiry,
   issueGiftCard,
   creditWallet,
+  frappePost,
 } from '../stores/posStore'
 
 const { state, toast } = usePosStore()
@@ -572,6 +632,17 @@ const alerts = computed(() =>
 
 function createGc() {
   const card = issueGiftCard(gcAmt.value, gcHolder.value.trim(), gcNote.value.trim())
+  if (card && state.backendConnected) {
+    frappePost('velopos.api.save_coupon_code', {
+      code: card.code,
+      discount_type: 'flat',
+      value: Number(card.value || gcAmt.value || 0),
+      min_spend: 0,
+      coupon_type: 'Gift Card',
+      customer: card.holder || '',
+      valid_upto: card.expiry || '',
+    }).catch(() => {})
+  }
   gcHolder.value = ''
   gcNote.value = ''
   toast(`Issued Gift Card ${card.code} (${cur.value}${card.amount})`, 'ok')
@@ -660,6 +731,45 @@ function togglePromo(p) {
   saveExtras()
   toast(`${p.name} ${p.active ? 'enabled' : 'paused'}`, 'ok')
 }
+const cpCode = ref('')
+const cpType = ref('flat')
+const cpVal = ref(50)
+const cpMin = ref(200)
+async function addCoupon() {
+  const code = cpCode.value.trim().toUpperCase()
+  if (!code) return toast('Enter a coupon code', 'warn')
+  if ((state.coupons || []).some((c) => c.code.toUpperCase() === code)) return toast('Coupon code already exists', 'warn')
+  if (state.backendConnected) {
+    try {
+      const res = await frappePost('velopos.api.save_coupon_code', {
+        code,
+        discount_type: cpType.value,
+        value: Number(cpVal.value || 0),
+        min_spend: Number(cpMin.value || 0),
+      })
+      if (res.message?.coupon) state.coupons.unshift(res.message.coupon)
+      cpCode.value = ''
+      saveExtras()
+      toast(`Coupon ${code} saved to ERPNext`, 'ok')
+      return
+    } catch (e) {
+      return toast(e.message || 'Failed to save coupon', 'err')
+    }
+  }
+  state.coupons.unshift({ code, type: cpType.value, value: Number(cpVal.value || 0), minSpend: Number(cpMin.value || 0), active: true, uses: 0 })
+  cpCode.value = ''
+  saveExtras()
+  toast(`Coupon ${code} added`, 'ok')
+}
+
+async function toggleCoupon(cp) {
+  cp.active = !cp.active
+  if (state.backendConnected) {
+    frappePost('velopos.api.toggle_coupon_code', { code: cp.code, active: cp.active ? 1 : 0 }).catch(() => {})
+  }
+  saveExtras()
+}
+
 const vipPage = ref(1)
 const pagedSpenders = computed(() => {
   const start = (vipPage.value - 1) * 10

@@ -70,12 +70,12 @@
             <i class="ti ti-users nav-icon"></i>
             Customers
           </button>
-          <button class="nav-item" :class="{ active: state.activePage === 'loyalty' }" @click="goPage('loyalty')">
+          <button v-if="state.permissions.can_loyalty" class="nav-item" :class="{ active: state.activePage === 'loyalty' }" @click="goPage('loyalty')">
             <i class="ti ti-crown nav-icon"></i>
             Loyalty &amp; Rewards
           </button>
           <button
-            v-if="state.permissions.can_inventory"
+            v-if="state.permissions.can_purchases"
             class="nav-item"
             :class="{ active: state.activePage === 'inventory' }"
             @click="goPage('inventory')"
@@ -85,7 +85,7 @@
             <span v-if="lowStockCount" class="nav-badge warn">{{ lowStockCount }}</span>
           </button>
           <button
-            v-if="state.permissions.can_inventory"
+            v-if="state.permissions.can_purchases"
             class="nav-item"
             :class="{ active: state.activePage === 'purchases' }"
             @click="goPage('purchases')"

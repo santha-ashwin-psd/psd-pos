@@ -34,6 +34,8 @@ const state = reactive({
     can_profiles: false,
     can_reports: false,
     can_inventory: false,
+    can_purchases: false,
+    can_loyalty: false,
     can_returns: false,
     can_cancel: false,
     can_discount: false,
@@ -59,6 +61,8 @@ const state = reactive({
     roundingMethod: 'Round to nearest ₹1',
     rounding: true,
     returnDaysLimit: 30,
+    storeLogo: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M18 12h18c10 0 16 5 16 14s-6 14-16 14h-8l-3 14H15L22 12z' fill='%23312e81'/><path d='M25 20h15c8 0 13 4 13 11s-5 11-13 11h-7l-2 10h-9l6-32z' fill='%234f46e5' opacity='0.9'/></svg>",
+    qrColor: '#c2c1c4ff',
     itemDiscount: true,
     orderDiscount: true,
     holdOrders: true,
@@ -300,7 +304,7 @@ export function saveBatches() {
       }
     }
     localStorage.setItem(LOCAL_BATCHES_KEY, JSON.stringify(map))
-  } catch {}
+  } catch { }
 }
 
 export function loadBatches() {
@@ -312,7 +316,7 @@ export function loadBatches() {
         p.batches = map[p.item_code].batches
       }
     }
-  } catch {}
+  } catch { }
 }
 
 export const allBatches = computed(() => {
@@ -357,7 +361,7 @@ export async function createBatchInErp(payload) {
         expiry_date: entry.expiry_date,
         qty: entry.qty,
       })
-    } catch {}
+    } catch { }
   }
   prod.has_batch_no = true
   if (!Array.isArray(prod.batches)) prod.batches = []
@@ -629,7 +633,7 @@ export function persistLocalCard(custKey, patch) {
     const map = JSON.parse(localStorage.getItem(LOCAL_CARDS_KEY) || '{}')
     map[custKey] = { ...(map[custKey] || {}), ...patch }
     localStorage.setItem(LOCAL_CARDS_KEY, JSON.stringify(map))
-  } catch {}
+  } catch { }
 }
 
 const LOCAL_EXTRAS_KEY = 'velopos_loyalty_extras_v1'
@@ -648,7 +652,7 @@ export function saveExtras() {
         offlineQueue: state.offlineQueue,
       })
     )
-  } catch {}
+  } catch { }
 }
 
 export function loadExtras() {
@@ -663,7 +667,7 @@ export function loadExtras() {
       if (Array.isArray(d.purchaseOrders) && d.purchaseOrders.length) state.purchaseOrders = d.purchaseOrders
       if (Array.isArray(d.offlineQueue)) state.offlineQueue = d.offlineQueue
     }
-  } catch {}
+  } catch { }
 }
 
 export async function syncOfflineQueue() {
@@ -828,6 +832,9 @@ export function creditWallet(custName, amt) {
   const c = state.customers.find((x) => x.name === custName || x.customer_id === custName)
   if (!c) return false
   c.wallet = Number(((c.wallet || 0) + Number(amt || 0)).toFixed(2))
+  if (state.selectedCustomer && (state.selectedCustomer.customer_id || state.selectedCustomer.name) === (c.customer_id || c.name)) {
+    state.selectedCustomer.wallet = c.wallet
+  }
   persistLocalCard(c.customer_id || c.name, { wallet: c.wallet })
   return true
 }
@@ -849,7 +856,7 @@ export async function frappePost(method, body) {
         const msgs = JSON.parse(err._server_messages)
         const first = typeof msgs[0] === 'string' ? JSON.parse(msgs[0]) : msgs[0]
         if (first?.message) msg = first.message.replace(/<[^>]+>/g, '')
-      } catch {}
+      } catch { }
     }
     throw new Error(msg)
   }
@@ -898,8 +905,14 @@ async function completeCheckout(paymentOrOpts) {
     pay: primaryPay,
     payments: payments || [{ mode_of_payment: primaryPay, amount: netTotal }],
     discountPct: state.discountPct || 0,
+    promoDiscount: cartPromo.value.amount || 0,
     promoAmount: cartPromo.value.amount || 0,
     promoNames: cartPromo.value.applied || [],
+    couponCode: state.appliedCoupon?.code || '',
+    couponDiscount: state.appliedCoupon ? Number(state.appliedCoupon.value || 0) : 0,
+    giftCardCode,
+    giftCardAmount,
+    walletAmount,
     loyalty_points: loyaltyPoints,
     loyalty_amount: loyaltyAmount,
     writeOff: Number(opts.writeOff || 0),
@@ -968,6 +981,8 @@ async function completeCheckout(paymentOrOpts) {
           : 0
       if (walletAmount > 0) {
         state.selectedCustomer.wallet = Math.max(0, Number(((state.selectedCustomer.wallet || 0) - walletAmount).toFixed(2)))
+        const custInList = state.customers.find((c) => (c.customer_id || c.name) === (state.selectedCustomer.customer_id || state.selectedCustomer.name))
+        if (custInList) custInList.wallet = state.selectedCustomer.wallet
       }
       if (giftCardCode && giftCardAmount > 0) {
         const gc = findGiftCard(giftCardCode)
@@ -993,7 +1008,7 @@ async function completeCheckout(paymentOrOpts) {
             card_no: state.selectedCustomer.custom_loyalty_card_no,
             membership_type: newTier,
             card_status: 'Active',
-          }).catch(() => {})
+          }).catch(() => { })
         }
         toast(`Upgraded ${state.selectedCustomer.name} to ${newTier} Plan (FREE)! +${bonus} bonus pts`, 'ok')
       }
@@ -1153,6 +1168,7 @@ async function loadFromFrappe() {
     if (msg.currency) state.settings.currency = msg.currency
     if (Array.isArray(msg.suppliers)) state.suppliers = msg.suppliers
     if (Array.isArray(msg.purchase_orders)) state.purchaseOrders = msg.purchase_orders
+    if (Array.isArray(msg.coupons) && msg.coupons.length) state.coupons = msg.coupons
     if (msg.loyalty_program?.collection_rules?.length) {
       for (const r of msg.loyalty_program.collection_rules) {
         const key = Object.keys(MEMBERSHIP_PLANS).find((k) => k.toLowerCase() === (r.tier_name || '').toLowerCase())
@@ -1190,6 +1206,13 @@ async function loadFromFrappe() {
     }
     loadBatches()
     state.customers = Array.isArray(msg.customers) ? msg.customers : []
+    try {
+      const savedCards = JSON.parse(localStorage.getItem(LOCAL_CARDS_KEY) || '{}')
+      for (const cu of state.customers) {
+        const lc = savedCards[cu.customer_id || cu.name]
+        if (lc && lc.wallet != null) cu.wallet = Number(lc.wallet || 0)
+      }
+    } catch {}
     if (state.customers.length && !state.selectedCustomer) {
       state.selectedCustomer = state.customers[0]
     }
